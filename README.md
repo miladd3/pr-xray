@@ -96,7 +96,7 @@ You can also flip a file's class in the page.
 ```sh
 npm install
 npm run demo        # creates .demo/shop with a branch to review
-npm run build       # dist/cli.js + dist/web
+npm run build       # dist/cli.js + dist/web (UI rules: FRONTEND.md)
 node dist/cli.js --repo .demo/shop factory/retry-charges
 ```
 
