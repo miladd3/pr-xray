@@ -26,6 +26,8 @@ pr-xray opens a local review page for a PR or branch. The user reads the page in
    - Hover a name for its label, click it to ask about it, and use the Flow tab to trace what runs.
    - Stop the server later with `npx -y pr-xray@latest stop`.
 
+   If the output also has a line ending in `run this yourself in a terminal: <command>`, your environment may stop the server when your command ends. Give the user that command too, so they can start the page themselves if the link doesn't open.
+
 ## When it fails
 
 pr-xray prints one line starting with `pr-xray: error:`. Relay it and suggest the fix:

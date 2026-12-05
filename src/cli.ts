@@ -100,6 +100,14 @@ function openBrowser(url: string) {
   } catch { /* print-only */ }
 }
 
+/** Agents that may kill background processes when their command ends (Codex's sandbox does). */
+function sandboxNote(ref: ReviewRef): string | undefined {
+  const env = process.env
+  if (!env.CODEX_TOOL_CALL_ID && !env.CODEX_SANDBOX && !env.CODEX_SANDBOX_NETWORK_DISABLED) return undefined
+  const args = process.argv.slice(2).filter((a) => a !== '--detach' && a !== '--no-open').map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`))
+  return `started from an agent sandbox, which may stop the server when the agent's command ends. If the link doesn't open, run this yourself in a terminal: cd ${JSON.stringify(ref.repo)} && npx -y ${NAME}@latest ${args.join(' ')}`
+}
+
 function describe(ref: ReviewRef) {
   return `${ref.headLabel ?? ref.head} against ${ref.baseLabel ?? ref.base}`
 }
@@ -271,6 +279,8 @@ async function main() {
     child.disconnect?.()
     say(msg.ai)
     printReady(msg.url, msg.files, `running in the background (pid ${child.pid}), only on this machine. Stop it with: npx -y ${NAME}@latest stop`)
+    const note = sandboxNote(ref)
+    if (note) say(note)
     if (open) openBrowser(msg.url)
     process.exit(0)
   }
@@ -278,6 +288,8 @@ async function main() {
   const s = await serve(ref, { port, open, detached: false })
   say(s.ai)
   printReady(s.url, s.files, 'serving only on this machine. Press Ctrl+C to stop.')
+  const note = sandboxNote(ref)
+  if (note) say(note)
   if (open) openBrowser(s.url)
 }
 
