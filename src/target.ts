@@ -80,6 +80,8 @@ export async function resolveTarget(arg: string | undefined, repoOpt: string | u
   const head = await resolveRef(repo, headName)
   const base = baseName ? await resolveRef(repo, baseName) : await defaultBase(repo)
   const [h, b] = await Promise.all([git(repo, ['rev-parse', head]), git(repo, ['rev-parse', base])])
+  if (!arg && h.out.trim() === b.out.trim())
+    throw new UserError(`you're on "${headName}", which has nothing new compared with "${base}". Name the branch to review: pr-xray <branch>`)
   if (h.out.trim() === b.out.trim())
     throw new UserError(`"${headName}" is the same commit as "${base}", so there is nothing to review. Name a feature branch: pr-xray <branch>`)
   if ((await git(repo, ['merge-base', base, head])).code !== 0)

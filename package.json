@@ -1,13 +1,29 @@
 {
   "name": "pr-xray",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Review AI-written pull requests locally: important code in full, boring code summarized, every symbol explained on hover.",
-  "keywords": ["code-review", "pull-request", "ai", "claude", "codex", "agent-skill", "git"],
+  "keywords": [
+    "code-review",
+    "pull-request",
+    "ai",
+    "claude",
+    "codex",
+    "agent-skill",
+    "git"
+  ],
   "license": "MIT",
   "type": "module",
-  "bin": { "pr-xray": "dist/cli.js" },
-  "files": ["dist", "README.md", "LICENSE"],
-  "engines": { "node": ">=20" },
+  "bin": {
+    "pr-xray": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",

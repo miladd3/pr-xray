@@ -127,6 +127,13 @@ async function serve(ref: ReviewRef, opts: { port?: number; open: boolean; detac
   }
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { cleanup(); process.exit(0) })
   process.on('exit', cleanup)
+  if (!opts.detached) {
+    // `npx` doesn't forward SIGTERM to us. If our parent goes away, we were orphaned: clean up and stop too.
+    const parent = process.ppid
+    setInterval(() => {
+      if (process.ppid !== parent) { cleanup(); process.exit(0) }
+    }, 1000).unref()
+  }
 
   const backend = await detectBackend()
   defineRoutes({ name: NAME, version: VERSION, pid: process.pid })
@@ -173,7 +180,9 @@ async function main() {
       },
     })
   } catch (e) {
-    throw new UserError(`${(e as Error).message.split('\n')[0]}. See: ${NAME} --help`)
+    const msg = (e as Error).message.split('\n')[0]
+    const opt = msg.match(/Unknown option '([^']+)'/)
+    throw new UserError(`${opt ? `unknown option ${opt[1]}` : msg.replace(/\.$/, '')}. See: ${NAME} --help`)
   }
   const { values: v, positionals } = parsed
   if (v.help) return console.log(HELP)
@@ -240,7 +249,7 @@ async function main() {
   } else if (existing && (port === undefined || port === existing.port)) {
     const r = await api<{ key: string; files: unknown[] }>(existing.url, '/api/reviews', ref)
     const url = `${existing.url}/review/${r.key}`
-    printReady(url, r.files.length, `opened in the server already running (pid ${existing.pid}). Stop it with: npx ${NAME} stop`)
+    printReady(url, r.files.length, `opened in the server already running (pid ${existing.pid}). Stop it with: npx -y ${NAME}@latest stop`)
     if (open) openBrowser(url)
     return
   }
@@ -261,7 +270,7 @@ async function main() {
     child.unref()
     child.disconnect?.()
     say(msg.ai)
-    printReady(msg.url, msg.files, `running in the background (pid ${child.pid}), only on this machine. Stop it with: npx ${NAME} stop`)
+    printReady(msg.url, msg.files, `running in the background (pid ${child.pid}), only on this machine. Stop it with: npx -y ${NAME}@latest stop`)
     if (open) openBrowser(msg.url)
     process.exit(0)
   }

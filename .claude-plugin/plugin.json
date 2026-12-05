@@ -1,7 +1,7 @@
 {
   "name": "pr-xray",
   "description": "Review a PR or branch in a local page: important code in full, boring code summarized, every symbol explained.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "keywords": ["code-review", "pull-request", "git"]
 }

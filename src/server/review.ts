@@ -416,7 +416,7 @@ ${intent(st)}
 Changed files: ${st.files.map((f) => f.path).join(', ')}`,
   })
   const steps: FlowStep[] = []
-  const path: Def[] = [] // verified symbols so far: the call stack we can return to
+  const path: Def[] = [] // earlier steps that exist in the code: what a later step may be called by
   for (const [i, s] of data.steps.entries()) {
     const name = s.symbol.replace(/\(.*$/, '').split(/\.|::/).pop()!.trim()
     const file = s.file.replace(/^\.?\//, '')
@@ -429,7 +429,8 @@ Changed files: ${st.files.map((f) => f.path).join(', ')}`,
     if (!exists) note = elsewhere ? `\`${name}\` is defined in ${elsewhere.file}, not ${file}` : `\`${name}\` not found in ${file}`
     else if (!reachable) note = `no earlier step calls \`${name}\``
     steps.push({ n: i + 1, text: s.text, file, symbol: name, exists, reachable, verified: exists && reachable, line: here?.startLine, note })
-    if (here && reachable) path.push(here)
+    // One unreachable step shouldn't make every later step look unreachable: it still exists, so it can call later ones.
+    if (here) path.push(here)
   }
   return db.saveFlow(key, question, steps)
 }
