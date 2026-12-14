@@ -1,4 +1,4 @@
-// factory.yaml `importance` rules (SPEC §7). First matching rule wins.
+// factory.yaml `importance` rules: which paths are important or boring. First matching rule wins.
 import { parse } from 'yaml'
 import type { FileClass } from '../shared/types.ts'
 
@@ -9,19 +9,19 @@ export interface ImportanceConfig {
 }
 
 /** No factory.yaml (or an empty one): no path rules. Every file starts boring and the AI check raises risky ones. */
-export const DEFAULT_CONFIG: ImportanceConfig = { rules: [], fallback: 'boring', aiFlags: true }
+const defaults = (): ImportanceConfig => ({ rules: [], fallback: 'boring', aiFlags: true })
 
 export function parseConfig(yamlText: string | null): ImportanceConfig {
-  if (!yamlText) return DEFAULT_CONFIG
+  if (!yamlText) return defaults()
   let doc: any
   try {
     doc = parse(yamlText) ?? {}
   } catch (e) {
     console.warn('[factory.yaml] invalid, using defaults:', (e as Error).message.split('\n')[0])
-    return DEFAULT_CONFIG
+    return defaults()
   }
   const list: unknown[] = Array.isArray(doc.importance) ? doc.importance : []
-  const cfg: ImportanceConfig = { rules: [], fallback: 'boring', aiFlags: true }
+  const cfg = defaults()
   for (const item of list) {
     if (!item || typeof item !== 'object') continue
     const r = item as Record<string, unknown>
@@ -54,7 +54,7 @@ function globRe(glob: string): RegExp {
   return new RegExp(`^${re}$`)
 }
 const globCache = new Map<string, RegExp>()
-export function matchesGlob(path: string, glob: string): boolean {
+function matchesGlob(path: string, glob: string): boolean {
   let re = globCache.get(glob)
   if (!re) globCache.set(glob, (re = globRe(glob)))
   return re.test(path)

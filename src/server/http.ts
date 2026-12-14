@@ -5,7 +5,7 @@ import { existsSync, statSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 import * as review from './review.ts'
 import * as db from './store.ts'
-import { AiOffError, queueStats } from './agent.ts'
+import { AiOffError } from './agent.ts'
 
 type Handler = (p: Record<string, string>, q: URLSearchParams, body: any) => unknown
 const routes: [string, RegExp, Handler][] = []
@@ -18,7 +18,6 @@ export interface ServerInfo { name: string; version: string; pid: number }
 export function defineRoutes(info: ServerInfo) {
   route('GET', '/api/health', () => info)
   route('GET', '/api/recent', () => db.recent())
-  route('GET', '/api/queue', () => queueStats())
   route('GET', '/api/branches', (_, q) => review.branches(q.get('repo') ?? ''))
   route('POST', '/api/reviews', (_, __, b) => review.openReview(b))
   route('GET', '/api/reviews/:key', (p) => review.getReview(p.key))
@@ -71,7 +70,7 @@ async function serveStatic(dist: string, path: string, res: ServerResponse) {
 }
 
 /** Start the server. Resolves with the bound port, or rejects (e.g. EADDRINUSE). */
-export function listen(opts: { host: string; port: number; dist: string }): Promise<{ port: number; close: () => void }> {
+export function listen(opts: { host: string; port: number; dist: string }): Promise<{ port: number }> {
   const server = createServer(async (req, res) => {
     // Only answer requests addressed to this machine by name/IP (blocks DNS rebinding from websites).
     const host = (req.headers.host ?? '').replace(/:\d+$/, '')
@@ -103,7 +102,8 @@ export function listen(opts: { host: string; port: number; dist: string }): Prom
     server.once('error', reject)
     server.listen(opts.port, opts.host, () => {
       const addr = server.address()
-      resolve({ port: typeof addr === 'object' && addr ? addr.port : opts.port, close: () => server.close() })
+      resolve({ port: typeof addr === 'object' && addr ? addr.port : opts.port })
+
     })
   })
 }

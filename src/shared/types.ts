@@ -4,7 +4,7 @@ export type FileClass = 'important' | 'boring'
 export type ClassSource = 'rule' | 'default' | 'ai' | 'human'
 export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed'
 export type ChangeKind = 'added' | 'changed' | 'used'
-/** 'chat': no AI CLI. Summaries and labels come from the chat agent that started pr-xray (--prepare),
+/** 'chat': no AI CLI. Summaries and labels come from the chat agent that started pr-xray (`pr-xray load`),
  *  and Ask/Flow hand the user a prompt to paste into their own AI chat. */
 export type AiBackend = 'claude' | 'codex' | 'chat' | 'none'
 /** 'waiting': chat mode, until the chat agent's summaries and labels are loaded. */
@@ -82,7 +82,6 @@ export interface FileView {
   content: string
   addedLines: number[]
   removed: RemovedBlock[]
-  symbols: SymbolInfo[]
   /** Identifiers in this file that code intel can resolve (hoverable). */
   knownSymbols: string[]
 }

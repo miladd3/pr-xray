@@ -31,7 +31,6 @@ export interface AgentResult<T = unknown> {
   tokens: number
 }
 
-export class LimitError extends Error {}
 export class AiOffError extends Error {
   status = 503
 }
@@ -89,10 +88,6 @@ function pump() {
   }
 }
 
-export function queueStats() {
-  return { running, waiting: waiting.length, backend }
-}
-
 export function runAgent<T = unknown>(call: AgentCall): Promise<AgentResult<T>> {
   if (!hasCli()) return Promise.reject(new AiOffError(ENABLE_AI))
   return new Promise((resolve, reject) => {
@@ -141,7 +136,10 @@ function strictSchema(s: any): any {
   return out
 }
 
-const isLimit = (msg: string) => /usage limit|rate limit|quota|limit reached|too many requests/i.test(msg)
+/** The error for a failed AI call, worded for the case users hit most: their plan's limit. */
+function aiError(bin: string, msg: string) {
+  return new Error(/usage limit|rate limit|quota|limit reached|too many requests/i.test(msg) ? `Plan limit reached: ${msg}` : `${bin} error: ${msg}`)
+}
 
 async function execClaude<T>(call: AgentCall): Promise<AgentResult<T>> {
   const tools = call.readFiles ? ['Read', 'Grep', 'Glob'] : []
@@ -171,8 +169,7 @@ async function execClaude<T>(call: AgentCall): Promise<AgentResult<T>> {
   const text: string = parsed.result ?? ''
   if (parsed.is_error) {
     const msg = text || parsed.subtype || 'unknown error'
-    if (isLimit(msg)) throw new LimitError(`Plan limit reached: ${msg}`)
-    throw new Error(`claude error: ${msg}`)
+    throw aiError('claude', msg)
   }
   const u = parsed.usage ?? {}
   const tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
@@ -229,10 +226,9 @@ async function execCodex<T>(call: AgentCall): Promise<AgentResult<T>> {
     try { text = readFileSync(lastFile, 'utf8') || text } catch { /* no last message */ }
     if (failure || (code !== 0 && !text)) {
       const msg = failure || (err || out).trim().split('\n').pop() || `exited ${code}`
-      if (isLimit(msg)) throw new LimitError(`Plan limit reached: ${msg}`)
       if (/model.*not supported|model.*not found/i.test(msg))
         throw new Error(`codex error: ${msg} Set PR_XRAY_CODEX_MODEL to a model your plan supports.`)
-      throw new Error(`codex error: ${msg}`)
+      throw aiError('codex', msg)
     }
     log(`codex ${CODEX_MODEL ?? 'default'} ${call.priority} ${Date.now() - started}ms ${tokens} tok`)
     const data = call.schema ? parseStructured<T>(text, 'codex') : (undefined as T)

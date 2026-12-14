@@ -71,12 +71,10 @@ var agent_exports = {};
 __export(agent_exports, {
   AiOffError: () => AiOffError,
   ENABLE_AI: () => ENABLE_AI,
-  LimitError: () => LimitError,
   aiBackend: () => aiBackend,
   detectBackend: () => detectBackend,
   hasCli: () => hasCli,
   log: () => log,
-  queueStats: () => queueStats,
   runAgent: () => runAgent
 });
 import { spawn } from "node:child_process";
@@ -115,9 +113,6 @@ function pump() {
     running++;
     next.start();
   }
-}
-function queueStats() {
-  return { running, waiting: waiting.length, backend };
 }
 function runAgent(call) {
   if (!hasCli()) return Promise.reject(new AiOffError(ENABLE_AI));
@@ -159,6 +154,9 @@ function strictSchema(s) {
   if (out.type === "object") out.additionalProperties = false;
   return out;
 }
+function aiError(bin, msg) {
+  return new Error(/usage limit|rate limit|quota|limit reached|too many requests/i.test(msg) ? `Plan limit reached: ${msg}` : `${bin} error: ${msg}`);
+}
 async function execClaude(call) {
   const tools = call.readFiles ? ["Read", "Grep", "Glob"] : [];
   const model = CLAUDE_MODELS[call.tier];
@@ -190,8 +188,7 @@ async function execClaude(call) {
   const text = parsed.result ?? "";
   if (parsed.is_error) {
     const msg = text || parsed.subtype || "unknown error";
-    if (isLimit(msg)) throw new LimitError(`Plan limit reached: ${msg}`);
-    throw new Error(`claude error: ${msg}`);
+    throw aiError("claude", msg);
   }
   const u = parsed.usage ?? {};
   const tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
@@ -258,10 +255,9 @@ ${call.prompt}`;
     }
     if (failure || code !== 0 && !text) {
       const msg = failure || (err || out).trim().split("\n").pop() || `exited ${code}`;
-      if (isLimit(msg)) throw new LimitError(`Plan limit reached: ${msg}`);
       if (/model.*not supported|model.*not found/i.test(msg))
         throw new Error(`codex error: ${msg} Set PR_XRAY_CODEX_MODEL to a model your plan supports.`);
-      throw new Error(`codex error: ${msg}`);
+      throw aiError("codex", msg);
     }
     log(`codex ${CODEX_MODEL ?? "default"} ${call.priority} ${Date.now() - started}ms ${tokens} tok`);
     const data2 = call.schema ? parseStructured(text, "codex") : void 0;
@@ -273,13 +269,11 @@ ${call.prompt}`;
 function log(msg) {
   if (process.env.PR_XRAY_QUIET !== "1") console.log(`[ai] ${msg}`);
 }
-var LimitError, AiOffError, ENABLE_AI, CLAUDE_BIN, CODEX_BIN, CLAUDE_MODELS, CODEX_MODEL, backend, aiBackend, hasCli, MAX_PARALLEL, running, waiting, isLimit;
+var AiOffError, ENABLE_AI, CLAUDE_BIN, CODEX_BIN, CLAUDE_MODELS, CODEX_MODEL, backend, aiBackend, hasCli, MAX_PARALLEL, running, waiting;
 var init_agent = __esm({
   "src/server/agent.ts"() {
     "use strict";
     init_paths();
-    LimitError = class extends Error {
-    };
     AiOffError = class extends Error {
       status = 503;
     };
@@ -294,7 +288,6 @@ var init_agent = __esm({
     MAX_PARALLEL = Number(process.env.PR_XRAY_MAX_PARALLEL ?? 3);
     running = 0;
     waiting = [];
-    isLimit = (msg) => /usage limit|rate limit|quota|limit reached|too many requests/i.test(msg);
   }
 });
 
@@ -7875,16 +7868,16 @@ var require_dist = __commonJS({
 
 // src/server/classify.ts
 function parseConfig(yamlText) {
-  if (!yamlText) return DEFAULT_CONFIG;
+  if (!yamlText) return defaults();
   let doc;
   try {
     doc = (0, import_yaml.parse)(yamlText) ?? {};
   } catch (e) {
     console.warn("[factory.yaml] invalid, using defaults:", e.message.split("\n")[0]);
-    return DEFAULT_CONFIG;
+    return defaults();
   }
   const list = Array.isArray(doc.importance) ? doc.importance : [];
-  const cfg = { rules: [], fallback: "boring", aiFlags: true };
+  const cfg = defaults();
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
     const r = item;
@@ -7929,12 +7922,12 @@ function classify(path, cfg) {
   for (const r of cfg.rules) if (matchesGlob(path, r.path)) return { class: r.class, source: "rule" };
   return { class: cfg.fallback, source: "default" };
 }
-var import_yaml, DEFAULT_CONFIG, globCache;
+var import_yaml, defaults, globCache;
 var init_classify = __esm({
   "src/server/classify.ts"() {
     "use strict";
     import_yaml = __toESM(require_dist(), 1);
-    DEFAULT_CONFIG = { rules: [], fallback: "boring", aiFlags: true };
+    defaults = () => ({ rules: [], fallback: "boring", aiFlags: true });
     globCache = /* @__PURE__ */ new Map();
   }
 });
@@ -8635,22 +8628,13 @@ async function fileView(key, path) {
   if (!f) throw Object.assign(new Error(`file not found at head: ${path}`), { status: 404 });
   if (f.status === "deleted") {
     const old = await fileAt(st.ref.repo, st.baseSha, path) ?? "";
-    return { path, language: f.language, content: "", addedLines: [], removed: [{ beforeLine: 1, lines: old.split("\n") }], symbols: [], knownSymbols: [] };
+    return { path, language: f.language, content: "", addedLines: [], removed: [{ beforeLine: 1, lines: old.split("\n") }], knownSymbols: [] };
   }
   const content = st.index.files.get(path) ?? await fileAt(st.ref.repo, st.headSha, path) ?? "";
   const { addedLines, removed } = f.status === "unchanged" ? { addedLines: [], removed: [] } : await lineChanges(st.ref.repo, st.baseSha, st.headSha, path, "oldPath" in f ? f.oldPath : void 0);
-  const changed = st.changed.get(path) ?? [];
-  const symbols = extractDefs(path, content).map((d) => ({
-    name: d.name,
-    kind: d.kind,
-    file: path,
-    startLine: d.startLine,
-    endLine: d.endLine,
-    change: changed.find((c) => c.name === d.name)?.change ?? "used"
-  }));
   const words = new Set(content.match(/[A-Za-z_$][\w$]{2,}/g) ?? []);
   const knownSymbols = [...words].filter((w) => st.index.byName.has(w));
-  return { path, language: f.language, content, addedLines, removed, symbols, knownSymbols };
+  return { path, language: f.language, content, addedLines, removed, knownSymbols };
 }
 function changeOf(st, d) {
   return st.changed.get(d.file)?.find((s) => s.name === d.name)?.change ?? "used";
@@ -8969,7 +8953,6 @@ function route(method, path, h) {
 function defineRoutes(info) {
   route("GET", "/api/health", () => info);
   route("GET", "/api/recent", () => recent());
-  route("GET", "/api/queue", () => queueStats());
   route("GET", "/api/branches", (_, q) => branches(q.get("repo") ?? ""));
   route("POST", "/api/reviews", (_, __, b) => openReview(b));
   route("GET", "/api/reviews/:key", (p) => getReview(p.key));
@@ -9040,7 +9023,7 @@ function listen(opts) {
     server.once("error", reject);
     server.listen(opts.port, opts.host, () => {
       const addr = server.address();
-      resolve4({ port: typeof addr === "object" && addr ? addr.port : opts.port, close: () => server.close() });
+      resolve4({ port: typeof addr === "object" && addr ? addr.port : opts.port });
     });
   });
 }

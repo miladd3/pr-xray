@@ -319,20 +319,16 @@ export async function fileView(key: string, path: string): Promise<FileView> {
   if (!f) throw Object.assign(new Error(`file not found at head: ${path}`), { status: 404 })
   if (f.status === 'deleted') {
     const old = (await git.fileAt(st.ref.repo, st.baseSha, path)) ?? ''
-    return { path, language: f.language, content: '', addedLines: [], removed: [{ beforeLine: 1, lines: old.split('\n') }], symbols: [], knownSymbols: [] }
+    return { path, language: f.language, content: '', addedLines: [], removed: [{ beforeLine: 1, lines: old.split('\n') }], knownSymbols: [] }
   }
   const content = st.index.files.get(path) ?? (await git.fileAt(st.ref.repo, st.headSha, path)) ?? ''
   const { addedLines, removed } = f.status === 'unchanged'
     ? { addedLines: [], removed: [] }
     : await git.lineChanges(st.ref.repo, st.baseSha, st.headSha, path, 'oldPath' in f ? f.oldPath : undefined)
-  const changed = st.changed.get(path) ?? []
-  const symbols: SymbolInfo[] = extractDefs(path, content).map((d) => ({
-    name: d.name, kind: d.kind, file: path, startLine: d.startLine, endLine: d.endLine,
-    change: changed.find((c) => c.name === d.name)?.change ?? 'used',
-  }))
   const words = new Set(content.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])
   const knownSymbols = [...words].filter((w) => st.index.byName.has(w))
-  return { path, language: f.language, content, addedLines, removed, symbols, knownSymbols }
+  return { path, language: f.language, content, addedLines, removed, knownSymbols }
+
 }
 
 function changeOf(st: State, d: Def): ChangeKind {
