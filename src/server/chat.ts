@@ -2,6 +2,7 @@
 // - Summaries, importance and labels: pr-xray writes a task file; the chat agent that started pr-xray writes the
 //   answer as JSON; running the same pr-xray command again loads it.
 // - Ask and Flow: the page builds a prompt for the user to paste into their chat, and takes the answer back.
+// The prompts and rules here are shared with the AI CLI path, so both modes ask the same thing.
 // Everything here is pure text in, text out; review.ts does the state and file I/O.
 
 export interface Overview {
@@ -32,7 +33,7 @@ export const LABEL_RULES = `For each symbol give:
 - word: ONE lowercase verb or noun saying what it does (e.g. pays, validates, retries, config, dto).
 - sentence: one plain sentence (max 20 words) on what it does. No filler, no "This function".`
 
-export const FLOW_RULES = `Answer as a short numbered path through the code (max 10 steps), in the order things run.
+const FLOW_RULES = `Answer as a short numbered path through the code (max 10 steps), in the order things run.
 Rules:
 - Every step cites file (repo-relative path) and symbol (the function/method/class name exactly as defined, no parentheses).
 - Each step must be called by an earlier step's symbol, or be a return to an earlier step.
@@ -44,12 +45,18 @@ const fence = (code: string) => {
   return `${'`'.repeat(ticks)}\n${code}\n${'`'.repeat(ticks)}`
 }
 
+interface FileLine { path: string; status: string; additions: number; deletions: number; ruleClass: string }
+
+/** One line per changed file, with the class the repo's rules gave it. */
+export const fileList = (files: FileLine[]) =>
+  files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, rule: ${f.ruleClass})`).join('\n')
+
 export function taskMarkdown(t: {
   title: string
   answerFile: string
   rerun: string
   intent: string
-  files: { path: string; status: string; additions: number; deletions: number; ruleClass: string }[]
+  files: FileLine[]
   symbols: TaskSymbol[]
   moreSymbols: number
   diff: string
@@ -96,7 +103,7 @@ ${t.intent}
 
 ## Changed files (${t.files.length})
 
-${t.files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, rule: ${f.ruleClass})`).join('\n')}
+${fileList(t.files)}
 
 ## Symbols to label (${t.symbols.length})
 
@@ -170,17 +177,17 @@ function whereCode(sha: string, checkout?: string) {
     checkout ? ` The whole repository at that commit is checked out read-only at ${checkout} if you need to read more.` : ''} Don't edit any file.`
 }
 
+/** A question about a symbol: the first message to an AI CLI, or a prompt to paste into a chat (`forChat`). */
 export function askPrompt(a: {
-  symbol: string; file: string; sha: string; checkout?: string; context: string
-  earlier: { role: 'user' | 'assistant'; text: string }[]; question: string
+  symbol: string; file: string; context: string; question: string
+  forChat?: { sha: string; checkout?: string; earlier: { role: 'user' | 'assistant'; text: string }[] }
 }): string {
-  const earlier = a.earlier.length
-    ? `\n\nEarlier in this conversation about \`${a.symbol}\`:\n${a.earlier.map((m) => `${m.role === 'user' ? 'Q' : 'A'}: ${m.text}`).join('\n\n')}`
+  const c = a.forChat
+  const earlier = c?.earlier.length
+    ? `\n\nEarlier in this conversation about \`${a.symbol}\`:\n${c.earlier.map((m) => `${m.role === 'user' ? 'Q' : 'A'}: ${m.text}`).join('\n\n')}`
     : ''
   return `I'm reviewing a code change and have a question about \`${a.symbol}\` in ${a.file}.
-Answer briefly and concretely: plain words, short paragraphs or bullets, cite file:line.
-${whereCode(a.sha, a.checkout)}
-
+${c ? `Answer briefly and concretely: plain words, short paragraphs or bullets, cite file:line.\n${whereCode(c.sha, c.checkout)}\n` : ''}
 ${a.context}${earlier}
 
 Question: ${a.question}`
@@ -203,20 +210,22 @@ Diff of ${a.path}:
 ${fence(a.fileDiff || '(no diff text)')}`
 }
 
-export function flowPrompt(a: { question: string; sha: string; checkout?: string; intent: string; changedFiles: string[] }): string {
-  return `Trace the runtime flow through this code for a reviewer. Read the code to be sure.
-${whereCode(a.sha, a.checkout)}
+/** A flow question: for an AI CLI (answers in structured output), or a prompt to paste into a chat (`forChat`). */
+export function flowPrompt(a: { question: string; intent: string; changedFiles: string[]; forChat?: { sha: string; checkout?: string } }): string {
+  const c = a.forChat
+  return `${c ? `Trace the runtime flow through this code for a reviewer. Read the code to be sure.
+${whereCode(c.sha, c.checkout)}
 
-Question: ${a.question}
+` : ''}Question: ${a.question}
 
 ${FLOW_RULES}
-
+${c ? `
 Reply with only one JSON code block in this shape, nothing else:
 
 \`\`\`json
 {"steps": [{"text": "Checkout form posts the cart", "file": "src/checkout.ts", "symbol": "submitOrder"}]}
 \`\`\`
-
+` : ''}
 Intent of the change:
 ${a.intent}
 

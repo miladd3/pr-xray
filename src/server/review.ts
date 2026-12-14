@@ -1,4 +1,4 @@
-// M1 review: diff → classify → AI overview + labels → hover / ask / flow.
+// A review: diff → classify → AI overview + labels → hover / ask / flow / why.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import * as git from './git.ts'
 import * as db from './store.ts'
 import { classify, parseConfig, type ImportanceConfig } from './classify.ts'
-import { extractDefs, languageOf, sliceLines, mentions, SymbolIndex, type Def } from './symbols.ts'
+import { extractDefs, languageOf, mentions, SymbolIndex, type Def } from './symbols.ts'
 import { runAgent, aiBackend, hasCli, AiOffError, ENABLE_AI } from './agent.ts'
 import { handoffDir, worktreesDir } from './paths.ts'
 import * as chat from './chat.ts'
@@ -36,7 +36,20 @@ interface State {
 
 const states = new Map<string, State>()
 const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16)
+/** An error the API answers with this HTTP status. */
+const httpError = (status: number, message: string) => Object.assign(new Error(message), { status })
 const MAX_DIFF = 150_000
+
+// JSON schemas for structured AI output: every listed field is required.
+const STR = { type: 'string' }
+const object = (properties: Record<string, object>) => ({ type: 'object', required: Object.keys(properties), properties })
+const listOf = (name: string, item: object) => object({ [name]: { type: 'array', items: item } })
+const OVERVIEW_SCHEMA = object({
+  overall: STR, boringSummary: STR,
+  files: { type: 'array', items: object({ path: STR, summary: STR, risky: { type: 'boolean' }, reason: STR, why: STR }) },
+})
+const LABEL_SCHEMA = listOf('labels', object({ file: STR, symbol: STR, word: STR, sentence: STR }))
+const FLOW_SCHEMA = listOf('steps', object({ text: STR, file: STR, symbol: STR }))
 
 export async function openReview(ref: ReviewRef): Promise<Review> {
   const repo = resolve(ref.repo)
@@ -47,6 +60,7 @@ export async function openReview(ref: ReviewRef): Promise<Review> {
   const key = hash(`${repo}|${baseSha}|${headSha}`)
   db.touchRecent(repo, base, ref.head)
   const full = { ...ref, repo, base }
+
   db.saveRef(key, full)
   if (!states.has(key)) {
     let p = building.get(key)
@@ -67,7 +81,7 @@ export async function ensureOpen(key: string) {
   try {
     await openReview(ref)
   } catch (e) {
-    throw Object.assign(new Error(`can't reopen this review: ${(e as Error).message}`), { status: 410 })
+    throw httpError(410, `can't reopen this review: ${(e as Error).message}`)
   }
 }
 
@@ -129,7 +143,7 @@ function symbolChanges(file: string, content: string, baseContent: string, added
 
 function state(key: string): State {
   const st = states.get(key)
-  if (!st) throw Object.assign(new Error('review not open (server restarted?) — open it again'), { status: 404 })
+  if (!st) throw httpError(404, 'review not open (server restarted?) — open it again')
   return st
 }
 
@@ -141,18 +155,16 @@ export function getReview(key: string): Review {
     const ai = ov?.files.find((x) => x.path === f.path)
     let cls = f.ruleClass
     let source: ChangedFile['classSource'] = classify(f.path, st.cfg).source
-    let aiReason: string | undefined
     if (ai?.risky && st.cfg.aiFlags && cls === 'boring') {
       cls = 'important'
       source = 'ai'
-      aiReason = ai.reason
     }
     const s = fs.get(f.path)
     if (s?.override && s.override !== cls) {
       cls = s.override
       source = 'human'
     }
-    return { ...f, class: cls, classSource: source, aiReason: aiReason ?? (ai?.risky ? ai.reason : undefined),
+    return { ...f, class: cls, classSource: source, aiReason: ai?.risky ? ai.reason : undefined,
       summary: ai?.summary, why: ai?.why || db.cacheGet<string>(whyKey(key, f.path)), reviewed: s?.reviewed ?? false }
   })
   return {
@@ -185,21 +197,14 @@ Intent (commit messages):
 ${intent(st)}
 
 Changed files and the class given by the repo's rules:
-${st.files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, rule: ${f.ruleClass})`).join('\n')}
+${chat.fileList(st.files)}
 
 Diff:
 ${st.diff.slice(0, MAX_DIFF)}
 
 Return:
 ${chat.OVERVIEW_RULES}`,
-      schema: {
-        type: 'object', required: ['overall', 'boringSummary', 'files'],
-        properties: {
-          overall: { type: 'string' }, boringSummary: { type: 'string' },
-          files: { type: 'array', items: { type: 'object', required: ['path', 'summary', 'risky', 'reason', 'why'],
-            properties: { path: { type: 'string' }, summary: { type: 'string' }, risky: { type: 'boolean' }, reason: { type: 'string' }, why: { type: 'string' } } } },
-        },
-      },
+      schema: OVERVIEW_SCHEMA,
     })
     db.cacheSet(`overview:${st.key}`, data)
     st.aiStatus = 'done'
@@ -210,23 +215,23 @@ ${chat.OVERVIEW_RULES}`,
   }
 }
 
-function labelKey(st: State, d: { file: string; startLine: number; endLine: number; name: string }) {
-  const body = sliceLines(st.index.files.get(d.file) ?? '', d.startLine, d.endLine)
-  return `label:${d.file}:${d.name}:${hash(body)}`
-}
+/** Cache key of a symbol's label: changes when its code does. */
+const labelKey = (st: State, d: Def) => `label:${d.file}:${d.name}:${hash(st.index.body(d))}`
 
-const LABEL_SCHEMA = {
-  type: 'object', required: ['labels'],
-  properties: { labels: { type: 'array', items: { type: 'object', required: ['file', 'symbol', 'word', 'sentence'],
-    properties: { file: { type: 'string' }, symbol: { type: 'string' }, word: { type: 'string' }, sentence: { type: 'string' } } } } },
-}
-const LABEL_RULES = chat.LABEL_RULES
 /** Most symbols one labels pass (or one chat task) covers. */
 const LABEL_CAP = 80
 
+/** Every added or changed symbol of the review. */
+const allChanged = (st: State) => [...st.changed.values()].flat()
+
 /** Changed symbols that have no label yet. */
-function labelTodo(st: State) {
-  return [...st.changed.values()].flat().filter((s) => !db.cacheGet(labelKey(st, s)))
+const labelTodo = (st: State) => allChanged(st).filter((s) => !db.cacheGet(labelKey(st, s)))
+
+/** The start of a symbol's code (at most 61 lines), to label it from. */
+const symbolCode = (st: State, s: SymbolInfo) => st.index.body({ ...s, endLine: Math.min(s.endLine, s.startLine + 60) })
+
+function saveLabel(st: State, s: SymbolInfo, l: { file: string; symbol: string; word: string; sentence: string }) {
+  db.cacheSet(labelKey(st, s), { ...l, change: s.change, source: 'pass' } satisfies SymbolLabel)
 }
 
 function chatFiles(key: string) {
@@ -246,7 +251,7 @@ function writeChatTask(st: State) {
   const f = chatFiles(st.key)
   const symbols = todo.slice(0, LABEL_CAP).map((s) => ({
     file: s.file, name: s.name, kind: s.kind, change: s.change, startLine: s.startLine, endLine: s.endLine,
-    code: sliceLines(st.index.files.get(s.file) ?? '', s.startLine, Math.min(s.endLine, s.startLine + 60)),
+    code: symbolCode(st, s),
   }))
   mkdirSync(f.dir, { recursive: true })
   writeFileSync(f.task, chat.taskMarkdown({
@@ -258,7 +263,7 @@ function writeChatTask(st: State) {
 
 /** Chat mode: load the chat agent's answer file into the review. Throws (status 400) with what to fix. */
 export function loadChatAnswer(key: string, given?: { text: string; from: string }): { files: number; labels: number; important: number } {
-  if (!states.has(key)) throw Object.assign(new Error(`no review with key ${key}. Start the review first, then load the answer.`), { status: 404 })
+  if (!states.has(key)) throw httpError(404, `no review with key ${key}. Start the review first, then load the answer.`)
   const st = state(key)
   const f = chatFiles(key)
   let text: string
@@ -266,7 +271,7 @@ export function loadChatAnswer(key: string, given?: { text: string; from: string
   else try {
     text = readFileSync(f.answer, 'utf8')
   } catch {
-    throw Object.assign(new Error(`no answer file yet. Write it to ${f.answer} as ${f.task} says.`), { status: 400 })
+    throw httpError(400, `no answer file yet. Write it to ${f.answer} as ${f.task} says.`)
   }
   const from = given?.from ?? f.answer
   const symbols = labelTodo(st).slice(0, LABEL_CAP)
@@ -274,14 +279,14 @@ export function loadChatAnswer(key: string, given?: { text: string; from: string
   try {
     answer = chat.validateAnswer(text, { files: st.files.map((x) => x.path), symbols })
   } catch (e) {
-    throw Object.assign(new Error(`${from}: ${(e as Error).message}. Fix the file and run the command again.`), { status: 400 })
+    throw httpError(400, `${from}: ${(e as Error).message}. Fix the file and run the command again.`)
   }
   db.cacheSet(`overview:${key}`, answer.overview)
   let labels = 0
   for (const l of answer.labels) {
-    const s = [...st.changed.values()].flat().find((t) => t.file === l.file && t.name === l.symbol)
+    const s = allChanged(st).find((t) => t.file === l.file && t.name === l.symbol)
     if (!s) continue
-    db.cacheSet(labelKey(st, s), { ...l, change: s.change, source: 'pass' } satisfies SymbolLabel)
+    saveLabel(st, s, l)
     labels++
   }
   st.aiStatus = 'done'
@@ -290,20 +295,20 @@ export function loadChatAnswer(key: string, given?: { text: string; from: string
   return { files: answer.overview.files.length, labels, important: r.files.filter((x) => x.class === 'important').length }
 }
 
-/** Separate pass over the diff that labels every added/changed symbol (SPEC §6.3 MVP note). */
+/** Separate pass over the diff that labels every added/changed symbol. */
 async function runLabels(st: State) {
   const todo = labelTodo(st)
   if (todo.length === 0) return void (st.labelsStatus = 'done')
   try {
     const code = todo.slice(0, LABEL_CAP).map((s) =>
-      `### ${s.file} :: ${s.name} (${s.kind}, ${s.change})\n${sliceLines(st.index.files.get(s.file) ?? '', s.startLine, Math.min(s.endLine, s.startLine + 60))}`).join('\n\n')
+      `### ${s.file} :: ${s.name} (${s.kind}, ${s.change})\n${symbolCode(st, s)}`).join('\n\n')
     const { data } = await runAgent<{ labels: { file: string; symbol: string; word: string; sentence: string }[] }>({
       priority: 'background', tier: 'fast', cwd: st.ref.repo, schema: LABEL_SCHEMA,
-      prompt: `Label symbols touched by a code change so a reviewer can skim it.\n\nIntent:\n${intent(st)}\n\n${LABEL_RULES}\n\nSymbols:\n\n${code}`,
+      prompt: `Label symbols touched by a code change so a reviewer can skim it.\n\nIntent:\n${intent(st)}\n\n${chat.LABEL_RULES}\n\nSymbols:\n\n${code}`,
     })
     for (const l of data.labels) {
       const s = todo.find((t) => t.file === l.file && t.name === l.symbol)
-      if (s) db.cacheSet(labelKey(st, s), { ...l, change: s.change, source: 'pass' } satisfies SymbolLabel)
+      if (s) saveLabel(st, s, l)
     }
     st.labelsStatus = 'done'
   } catch (e) {
@@ -316,7 +321,7 @@ export async function fileView(key: string, path: string): Promise<FileView> {
   const st = state(key)
   const f = st.files.find((x) => x.path === path) ??
     (st.index.files.has(path) ? { path, status: 'unchanged' as const, language: languageOf(path) } : undefined)
-  if (!f) throw Object.assign(new Error(`file not found at head: ${path}`), { status: 404 })
+  if (!f) throw httpError(404, `file not found at head: ${path}`)
   if (f.status === 'deleted') {
     const old = (await git.fileAt(st.ref.repo, st.baseSha, path)) ?? ''
     return { path, language: f.language, content: '', addedLines: [], removed: [{ beforeLine: 1, lines: old.split('\n') }], knownSymbols: [] }
@@ -328,7 +333,6 @@ export async function fileView(key: string, path: string): Promise<FileView> {
   const words = new Set(content.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])
   const knownSymbols = [...words].filter((w) => st.index.byName.has(w))
   return { path, language: f.language, content, addedLines, removed, knownSymbols }
-
 }
 
 function changeOf(st: State, d: Def): ChangeKind {
@@ -345,7 +349,7 @@ export async function hover(key: string, file: string, name: string, generate: b
   if (!label && generate && hasCli()) {
     const { data } = await runAgent<{ labels: { word: string; sentence: string }[] }>({
       priority: 'interactive', tier: 'fast', cwd: st.ref.repo, schema: LABEL_SCHEMA,
-      prompt: `${LABEL_RULES}\n\nLabel this one symbol (${d.kind} ${d.name} in ${d.file}):\n\n${st.index.body(d).slice(0, 8000)}`,
+      prompt: `${chat.LABEL_RULES}\n\nLabel this one symbol (${d.kind} ${d.name} in ${d.file}):\n\n${st.index.body(d).slice(0, 8000)}`,
     })
     const l = data.labels[0]
     if (l) {
@@ -388,7 +392,15 @@ function requireAi() {
 }
 
 function requireChat() {
-  if (aiBackend() !== 'chat') throw Object.assign(new Error('prompts to paste are only for chat mode (no AI CLI)'), { status: 400 })
+  if (aiBackend() !== 'chat') throw httpError(400, 'prompts to paste are only for chat mode (no AI CLI)')
+}
+
+/** Chat mode: the answer the user pasted from their own AI chat. */
+function pastedAnswer(answer: string): string {
+  requireChat()
+  const text = answer.trim()
+  if (!text) throw httpError(400, 'paste the answer first')
+  return text
 }
 
 /** The full checkout of the change for a chat to read, when one can be made. */
@@ -435,8 +447,8 @@ export function askPrompt(key: string, input: { threadId?: number; file: string;
   requireChat()
   const t = input.threadId ? db.thread(input.threadId) : undefined
   return { prompt: chat.askPrompt({
-    symbol: input.symbol, file: input.file, sha: st.headSha, checkout: checkoutFor(st),
-    context: askContext(st, input.file, input.symbol), earlier: t?.messages ?? [], question: input.question,
+    symbol: input.symbol, file: input.file, context: askContext(st, input.file, input.symbol), question: input.question,
+    forChat: { sha: st.headSha, checkout: checkoutFor(st), earlier: t?.messages ?? [] },
   }) }
 }
 
@@ -444,11 +456,10 @@ export async function ask(key: string, input: { threadId?: number; file: string;
   const st = state(key)
   // Chat mode: the user pasted the answer their own AI chat gave; keep the pair as a note.
   if (typeof input.answer === 'string') {
-    requireChat()
-    if (!input.answer.trim()) throw Object.assign(new Error('paste the answer first'), { status: 400 })
+    const answer = pastedAnswer(input.answer)
     const id = input.threadId ?? db.createThread(key, input.file, input.symbol)
     const at = new Date().toISOString()
-    db.saveThread(id, [...db.thread(id)!.messages, { role: 'user', text: input.question, at }, { role: 'assistant', text: input.answer.trim(), at }])
+    db.saveThread(id, [...db.thread(id)!.messages, { role: 'user', text: input.question, at }, { role: 'assistant', text: answer, at }])
     return db.publicThreadById(id)
   }
   requireAi()
@@ -457,14 +468,9 @@ export async function ask(key: string, input: { threadId?: number; file: string;
   const messages = [...t.messages, { role: 'user' as const, text: input.question, at: new Date().toISOString() }]
   db.saveThread(id, messages)
 
-  let prompt = input.question
-  if (!t.sessionId) {
-    prompt = `I'm reviewing a code change and have a question about \`${input.symbol}\` in ${input.file}.
-
-${askContext(st, input.file, input.symbol)}
-
-Question: ${input.question}`
-  }
+  // A follow-up resumes the session, which already has the context.
+  const prompt = t.sessionId ? input.question
+    : chat.askPrompt({ symbol: input.symbol, file: input.file, context: askContext(st, input.file, input.symbol), question: input.question })
   try {
     const r = await runAgent({
       priority: 'interactive', tier: 'smart', cwd: worktree(st), readFiles: true, persist: true,
@@ -485,7 +491,7 @@ const whyKey = (key: string, path: string) => `why:${key}:${path}`
 
 function whyInput(st: State, path: string) {
   const f = st.files.find((x) => x.path === path)
-  if (!f) throw Object.assign(new Error(`not a changed file: ${path}`), { status: 404 })
+  if (!f) throw httpError(404, `not a changed file: ${path}`)
   return { path, status: f.status, intent: intent(st), changedFiles: st.files.map((x) => x.path), fileDiff: fileDiff(st, path).slice(0, 30000) }
 }
 
@@ -495,10 +501,9 @@ export async function why(key: string, path: string, answer?: string): Promise<{
   const st = state(key)
   const input = whyInput(st, path)
   if (typeof answer === 'string') {
-    requireChat()
-    if (!answer.trim()) throw Object.assign(new Error('paste the answer first'), { status: 400 })
-    db.cacheSet(whyKey(key, path), answer.trim())
-    return { why: answer.trim() }
+    const text = pastedAnswer(answer)
+    db.cacheSet(whyKey(key, path), text)
+    return { why: text }
   }
   const known = getReview(key).files.find((f) => f.path === path)?.why
   if (known) return { why: known }
@@ -517,6 +522,8 @@ export function whyPrompt(key: string, path: string): ChatPrompt {
   return { prompt: chat.whyPrompt({ ...whyInput(st, path), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) }
 }
 
+const flowInput = (st: State, question: string) => ({ question, intent: intent(st), changedFiles: st.files.map((f) => f.path) })
+
 export function listFlows(key: string): Flow[] {
   state(key)
   return db.flows(key)
@@ -526,7 +533,7 @@ export function listFlows(key: string): Flow[] {
 export function flowPrompt(key: string, question: string): ChatPrompt {
   const st = state(key)
   requireChat()
-  return { prompt: chat.flowPrompt({ question, sha: st.headSha, checkout: checkoutFor(st), intent: intent(st), changedFiles: st.files.map((f) => f.path) }) }
+  return { prompt: chat.flowPrompt({ ...flowInput(st, question), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) }
 }
 
 export async function flow(key: string, question: string, answer?: string): Promise<Flow> {
@@ -539,19 +546,8 @@ export async function flow(key: string, question: string, answer?: string): Prom
   const { data } = await runAgent<{ steps: { text: string; file: string; symbol: string }[] }>({
     priority: 'interactive', tier: 'smart', cwd: worktree(st), readFiles: true,
     systemPrompt: 'You trace runtime flow through code for a reviewer. Read the code to be sure. Never edit files.',
-    schema: {
-      type: 'object', required: ['steps'],
-      properties: { steps: { type: 'array', items: { type: 'object', required: ['text', 'file', 'symbol'],
-        properties: { text: { type: 'string' }, file: { type: 'string' }, symbol: { type: 'string' } } } } },
-    },
-    prompt: `Question: ${question}
-
-${chat.FLOW_RULES}
-
-Intent of the change:
-${intent(st)}
-
-Changed files: ${st.files.map((f) => f.path).join(', ')}`,
+    schema: FLOW_SCHEMA,
+    prompt: chat.flowPrompt(flowInput(st, question)),
   })
   return checkFlow(st, question, data.steps)
 }
@@ -588,7 +584,7 @@ export function decide(key: string, decision: 'approved' | 'changes_requested') 
   const r = getReview(key)
   const pending = r.files.filter((f) => f.class === 'important' && !f.reviewed)
   if (decision === 'approved' && pending.length)
-    throw Object.assign(new Error(`review these important files first: ${pending.map((f) => f.path).join(', ')}`), { status: 400 })
+    throw httpError(400, `review these important files first: ${pending.map((f) => f.path).join(', ')}`)
   db.addApproval(key, decision)
   return getReview(key)
 }

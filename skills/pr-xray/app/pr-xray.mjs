@@ -8125,7 +8125,7 @@ ${t.intent}
 
 ## Changed files (${t.files.length})
 
-${t.files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, rule: ${f.ruleClass})`).join("\n")}
+${fileList(t.files)}
 
 ## Symbols to label (${t.symbols.length})
 
@@ -8188,14 +8188,15 @@ function whereCode(sha, checkout) {
   return `The code is the version in the change being reviewed (commit ${sha.slice(0, 12)}); the files open in your editor may be a different version.${checkout ? ` The whole repository at that commit is checked out read-only at ${checkout} if you need to read more.` : ""} Don't edit any file.`;
 }
 function askPrompt(a) {
-  const earlier = a.earlier.length ? `
+  const c = a.forChat;
+  const earlier = c?.earlier.length ? `
 
 Earlier in this conversation about \`${a.symbol}\`:
-${a.earlier.map((m) => `${m.role === "user" ? "Q" : "A"}: ${m.text}`).join("\n\n")}` : "";
+${c.earlier.map((m) => `${m.role === "user" ? "Q" : "A"}: ${m.text}`).join("\n\n")}` : "";
   return `I'm reviewing a code change and have a question about \`${a.symbol}\` in ${a.file}.
-Answer briefly and concretely: plain words, short paragraphs or bullets, cite file:line.
-${whereCode(a.sha, a.checkout)}
-
+${c ? `Answer briefly and concretely: plain words, short paragraphs or bullets, cite file:line.
+${whereCode(c.sha, c.checkout)}
+` : ""}
 ${a.context}${earlier}
 
 Question: ${a.question}`;
@@ -8217,19 +8218,20 @@ Diff of ${a.path}:
 ${fence(a.fileDiff || "(no diff text)")}`;
 }
 function flowPrompt(a) {
-  return `Trace the runtime flow through this code for a reviewer. Read the code to be sure.
-${whereCode(a.sha, a.checkout)}
+  const c = a.forChat;
+  return `${c ? `Trace the runtime flow through this code for a reviewer. Read the code to be sure.
+${whereCode(c.sha, c.checkout)}
 
-Question: ${a.question}
+` : ""}Question: ${a.question}
 
 ${FLOW_RULES}
-
+${c ? `
 Reply with only one JSON code block in this shape, nothing else:
 
 \`\`\`json
 {"steps": [{"text": "Checkout form posts the cart", "file": "src/checkout.ts", "symbol": "submitOrder"}]}
 \`\`\`
-
+` : ""}
 Intent of the change:
 ${a.intent}
 
@@ -8255,7 +8257,7 @@ function parseFlowAnswer(text) {
   }
   throw new AnswerError('no steps found in the answer. Paste the JSON block the chat replied with: {"steps": [{"text", "file", "symbol"}, \u2026]}');
 }
-var WHY_RULES, OVERVIEW_RULES, LABEL_RULES, FLOW_RULES, fence, AnswerError, isStr, sample;
+var WHY_RULES, OVERVIEW_RULES, LABEL_RULES, FLOW_RULES, fence, fileList, AnswerError, isStr, sample;
 var init_chat = __esm({
   "src/server/chat.ts"() {
     "use strict";
@@ -8285,6 +8287,7 @@ Rules:
 ${code}
 ${"`".repeat(ticks)}`;
     };
+    fileList = (files) => files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, rule: ${f.ruleClass})`).join("\n");
     AnswerError = class extends Error {
       status = 400;
     };
@@ -8346,7 +8349,7 @@ async function ensureOpen(key) {
   try {
     await openReview(ref);
   } catch (e) {
-    throw Object.assign(new Error(`can't reopen this review: ${e.message}`), { status: 410 });
+    throw httpError(410, `can't reopen this review: ${e.message}`);
   }
 }
 async function settled(key) {
@@ -8421,7 +8424,7 @@ function symbolChanges(file, content, baseContent, added, removed) {
 }
 function state(key) {
   const st = states.get(key);
-  if (!st) throw Object.assign(new Error("review not open (server restarted?) \u2014 open it again"), { status: 404 });
+  if (!st) throw httpError(404, "review not open (server restarted?) \u2014 open it again");
   return st;
 }
 function getReview(key) {
@@ -8432,11 +8435,9 @@ function getReview(key) {
     const ai = ov?.files.find((x) => x.path === f.path);
     let cls = f.ruleClass;
     let source = classify(f.path, st.cfg).source;
-    let aiReason;
     if (ai?.risky && st.cfg.aiFlags && cls === "boring") {
       cls = "important";
       source = "ai";
-      aiReason = ai.reason;
     }
     const s = fs.get(f.path);
     if (s?.override && s.override !== cls) {
@@ -8447,7 +8448,7 @@ function getReview(key) {
       ...f,
       class: cls,
       classSource: source,
-      aiReason: aiReason ?? (ai?.risky ? ai.reason : void 0),
+      aiReason: ai?.risky ? ai.reason : void 0,
       summary: ai?.summary,
       why: ai?.why || cacheGet(whyKey(key, f.path)),
       reviewed: s?.reviewed ?? false
@@ -8489,26 +8490,14 @@ Intent (commit messages):
 ${intent(st)}
 
 Changed files and the class given by the repo's rules:
-${st.files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, rule: ${f.ruleClass})`).join("\n")}
+${fileList(st.files)}
 
 Diff:
 ${st.diff.slice(0, MAX_DIFF)}
 
 Return:
 ${OVERVIEW_RULES}`,
-      schema: {
-        type: "object",
-        required: ["overall", "boringSummary", "files"],
-        properties: {
-          overall: { type: "string" },
-          boringSummary: { type: "string" },
-          files: { type: "array", items: {
-            type: "object",
-            required: ["path", "summary", "risky", "reason", "why"],
-            properties: { path: { type: "string" }, summary: { type: "string" }, risky: { type: "boolean" }, reason: { type: "string" }, why: { type: "string" } }
-          } }
-        }
-      }
+      schema: OVERVIEW_SCHEMA
     });
     cacheSet(`overview:${st.key}`, data2);
     st.aiStatus = "done";
@@ -8518,12 +8507,8 @@ ${OVERVIEW_RULES}`,
     console.error("[overview]", e);
   }
 }
-function labelKey(st, d) {
-  const body = sliceLines(st.index.files.get(d.file) ?? "", d.startLine, d.endLine);
-  return `label:${d.file}:${d.name}:${hash(body)}`;
-}
-function labelTodo(st) {
-  return [...st.changed.values()].flat().filter((s) => !cacheGet(labelKey(st, s)));
+function saveLabel(st, s, l) {
+  cacheSet(labelKey(st, s), { ...l, change: s.change, source: "pass" });
 }
 function chatFiles(key) {
   const dir = join4(handoffDir, key);
@@ -8543,7 +8528,7 @@ function writeChatTask(st) {
     change: s.change,
     startLine: s.startLine,
     endLine: s.endLine,
-    code: sliceLines(st.index.files.get(s.file) ?? "", s.startLine, Math.min(s.endLine, s.startLine + 60))
+    code: symbolCode(st, s)
   }));
   mkdirSync4(f.dir, { recursive: true });
   writeFileSync3(f.task, taskMarkdown({
@@ -8559,7 +8544,7 @@ function writeChatTask(st) {
   }));
 }
 function loadChatAnswer(key, given) {
-  if (!states.has(key)) throw Object.assign(new Error(`no review with key ${key}. Start the review first, then load the answer.`), { status: 404 });
+  if (!states.has(key)) throw httpError(404, `no review with key ${key}. Start the review first, then load the answer.`);
   const st = state(key);
   const f = chatFiles(key);
   let text;
@@ -8567,7 +8552,7 @@ function loadChatAnswer(key, given) {
   else try {
     text = readFileSync3(f.answer, "utf8");
   } catch {
-    throw Object.assign(new Error(`no answer file yet. Write it to ${f.answer} as ${f.task} says.`), { status: 400 });
+    throw httpError(400, `no answer file yet. Write it to ${f.answer} as ${f.task} says.`);
   }
   const from = given?.from ?? f.answer;
   const symbols = labelTodo(st).slice(0, LABEL_CAP);
@@ -8575,14 +8560,14 @@ function loadChatAnswer(key, given) {
   try {
     answer = validateAnswer(text, { files: st.files.map((x) => x.path), symbols });
   } catch (e) {
-    throw Object.assign(new Error(`${from}: ${e.message}. Fix the file and run the command again.`), { status: 400 });
+    throw httpError(400, `${from}: ${e.message}. Fix the file and run the command again.`);
   }
   cacheSet(`overview:${key}`, answer.overview);
   let labels = 0;
   for (const l of answer.labels) {
-    const s = [...st.changed.values()].flat().find((t) => t.file === l.file && t.name === l.symbol);
+    const s = allChanged(st).find((t) => t.file === l.file && t.name === l.symbol);
     if (!s) continue;
-    cacheSet(labelKey(st, s), { ...l, change: s.change, source: "pass" });
+    saveLabel(st, s, l);
     labels++;
   }
   st.aiStatus = "done";
@@ -8595,7 +8580,7 @@ async function runLabels(st) {
   if (todo.length === 0) return void (st.labelsStatus = "done");
   try {
     const code = todo.slice(0, LABEL_CAP).map((s) => `### ${s.file} :: ${s.name} (${s.kind}, ${s.change})
-${sliceLines(st.index.files.get(s.file) ?? "", s.startLine, Math.min(s.endLine, s.startLine + 60))}`).join("\n\n");
+${symbolCode(st, s)}`).join("\n\n");
     const { data: data2 } = await runAgent({
       priority: "background",
       tier: "fast",
@@ -8606,7 +8591,7 @@ ${sliceLines(st.index.files.get(s.file) ?? "", s.startLine, Math.min(s.endLine, 
 Intent:
 ${intent(st)}
 
-${LABEL_RULES2}
+${LABEL_RULES}
 
 Symbols:
 
@@ -8614,7 +8599,7 @@ ${code}`
     });
     for (const l of data2.labels) {
       const s = todo.find((t) => t.file === l.file && t.name === l.symbol);
-      if (s) cacheSet(labelKey(st, s), { ...l, change: s.change, source: "pass" });
+      if (s) saveLabel(st, s, l);
     }
     st.labelsStatus = "done";
   } catch (e) {
@@ -8625,7 +8610,7 @@ ${code}`
 async function fileView(key, path) {
   const st = state(key);
   const f = st.files.find((x) => x.path === path) ?? (st.index.files.has(path) ? { path, status: "unchanged", language: languageOf(path) } : void 0);
-  if (!f) throw Object.assign(new Error(`file not found at head: ${path}`), { status: 404 });
+  if (!f) throw httpError(404, `file not found at head: ${path}`);
   if (f.status === "deleted") {
     const old = await fileAt(st.ref.repo, st.baseSha, path) ?? "";
     return { path, language: f.language, content: "", addedLines: [], removed: [{ beforeLine: 1, lines: old.split("\n") }], knownSymbols: [] };
@@ -8652,7 +8637,7 @@ async function hover(key, file, name, generate) {
       tier: "fast",
       cwd: st.ref.repo,
       schema: LABEL_SCHEMA,
-      prompt: `${LABEL_RULES2}
+      prompt: `${LABEL_RULES}
 
 Label this one symbol (${d.kind} ${d.name} in ${d.file}):
 
@@ -8693,7 +8678,13 @@ function requireAi() {
   if (!hasCli()) throw new AiOffError(ENABLE_AI);
 }
 function requireChat() {
-  if (aiBackend() !== "chat") throw Object.assign(new Error("prompts to paste are only for chat mode (no AI CLI)"), { status: 400 });
+  if (aiBackend() !== "chat") throw httpError(400, "prompts to paste are only for chat mode (no AI CLI)");
+}
+function pastedAnswer(answer) {
+  requireChat();
+  const text = answer.trim();
+  if (!text) throw httpError(400, "paste the answer first");
+  return text;
 }
 function checkoutFor(st) {
   try {
@@ -8740,21 +8731,18 @@ function askPrompt2(key, input) {
   return { prompt: askPrompt({
     symbol: input.symbol,
     file: input.file,
-    sha: st.headSha,
-    checkout: checkoutFor(st),
     context: askContext(st, input.file, input.symbol),
-    earlier: t?.messages ?? [],
-    question: input.question
+    question: input.question,
+    forChat: { sha: st.headSha, checkout: checkoutFor(st), earlier: t?.messages ?? [] }
   }) };
 }
 async function ask(key, input) {
   const st = state(key);
   if (typeof input.answer === "string") {
-    requireChat();
-    if (!input.answer.trim()) throw Object.assign(new Error("paste the answer first"), { status: 400 });
+    const answer = pastedAnswer(input.answer);
     const id2 = input.threadId ?? createThread(key, input.file, input.symbol);
     const at = (/* @__PURE__ */ new Date()).toISOString();
-    saveThread(id2, [...thread(id2).messages, { role: "user", text: input.question, at }, { role: "assistant", text: input.answer.trim(), at }]);
+    saveThread(id2, [...thread(id2).messages, { role: "user", text: input.question, at }, { role: "assistant", text: answer, at }]);
     return publicThreadById(id2);
   }
   requireAi();
@@ -8762,14 +8750,7 @@ async function ask(key, input) {
   const t = thread(id);
   const messages = [...t.messages, { role: "user", text: input.question, at: (/* @__PURE__ */ new Date()).toISOString() }];
   saveThread(id, messages);
-  let prompt = input.question;
-  if (!t.sessionId) {
-    prompt = `I'm reviewing a code change and have a question about \`${input.symbol}\` in ${input.file}.
-
-${askContext(st, input.file, input.symbol)}
-
-Question: ${input.question}`;
-  }
+  const prompt = t.sessionId ? input.question : askPrompt({ symbol: input.symbol, file: input.file, context: askContext(st, input.file, input.symbol), question: input.question });
   try {
     const r = await runAgent({
       priority: "interactive",
@@ -8791,17 +8772,16 @@ Question: ${input.question}`;
 }
 function whyInput(st, path) {
   const f = st.files.find((x) => x.path === path);
-  if (!f) throw Object.assign(new Error(`not a changed file: ${path}`), { status: 404 });
+  if (!f) throw httpError(404, `not a changed file: ${path}`);
   return { path, status: f.status, intent: intent(st), changedFiles: st.files.map((x) => x.path), fileDiff: fileDiff(st, path).slice(0, 3e4) };
 }
 async function why(key, path, answer) {
   const st = state(key);
   const input = whyInput(st, path);
   if (typeof answer === "string") {
-    requireChat();
-    if (!answer.trim()) throw Object.assign(new Error("paste the answer first"), { status: 400 });
-    cacheSet(whyKey(key, path), answer.trim());
-    return { why: answer.trim() };
+    const text2 = pastedAnswer(answer);
+    cacheSet(whyKey(key, path), text2);
+    return { why: text2 };
   }
   const known = getReview(key).files.find((f) => f.path === path)?.why;
   if (known) return { why: known };
@@ -8824,7 +8804,7 @@ function listFlows(key) {
 function flowPrompt2(key, question) {
   const st = state(key);
   requireChat();
-  return { prompt: flowPrompt({ question, sha: st.headSha, checkout: checkoutFor(st), intent: intent(st), changedFiles: st.files.map((f) => f.path) }) };
+  return { prompt: flowPrompt({ ...flowInput(st, question), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) };
 }
 async function flow(key, question, answer) {
   const st = state(key);
@@ -8839,23 +8819,8 @@ async function flow(key, question, answer) {
     cwd: worktree(st),
     readFiles: true,
     systemPrompt: "You trace runtime flow through code for a reviewer. Read the code to be sure. Never edit files.",
-    schema: {
-      type: "object",
-      required: ["steps"],
-      properties: { steps: { type: "array", items: {
-        type: "object",
-        required: ["text", "file", "symbol"],
-        properties: { text: { type: "string" }, file: { type: "string" }, symbol: { type: "string" } }
-      } } }
-    },
-    prompt: `Question: ${question}
-
-${FLOW_RULES}
-
-Intent of the change:
-${intent(st)}
-
-Changed files: ${st.files.map((f) => f.path).join(", ")}`
+    schema: FLOW_SCHEMA,
+    prompt: flowPrompt(flowInput(st, question))
   });
   return checkFlow(st, question, data2.steps);
 }
@@ -8886,7 +8851,7 @@ function decide(key, decision) {
   const r = getReview(key);
   const pending = r.files.filter((f) => f.class === "important" && !f.reviewed);
   if (decision === "approved" && pending.length)
-    throw Object.assign(new Error(`review these important files first: ${pending.map((f) => f.path).join(", ")}`), { status: 400 });
+    throw httpError(400, `review these important files first: ${pending.map((f) => f.path).join(", ")}`);
   addApproval(key, decision);
   return getReview(key);
 }
@@ -8906,7 +8871,7 @@ async function branches(repo) {
   const r = resolve2(repo);
   return { branches: await listBranches(r), default: await defaultBranch(r) };
 }
-var states, hash, MAX_DIFF, building, LABEL_SCHEMA, LABEL_RULES2, LABEL_CAP, created, whyKey;
+var states, hash, httpError, MAX_DIFF, STR, object, listOf, OVERVIEW_SCHEMA, LABEL_SCHEMA, FLOW_SCHEMA, building, labelKey, LABEL_CAP, allChanged, labelTodo, symbolCode, created, whyKey, flowInput;
 var init_review = __esm({
   "src/server/review.ts"() {
     "use strict";
@@ -8919,21 +8884,27 @@ var init_review = __esm({
     init_chat();
     states = /* @__PURE__ */ new Map();
     hash = (s) => createHash("sha256").update(s).digest("hex").slice(0, 16);
+    httpError = (status, message) => Object.assign(new Error(message), { status });
     MAX_DIFF = 15e4;
+    STR = { type: "string" };
+    object = (properties) => ({ type: "object", required: Object.keys(properties), properties });
+    listOf = (name, item) => object({ [name]: { type: "array", items: item } });
+    OVERVIEW_SCHEMA = object({
+      overall: STR,
+      boringSummary: STR,
+      files: { type: "array", items: object({ path: STR, summary: STR, risky: { type: "boolean" }, reason: STR, why: STR }) }
+    });
+    LABEL_SCHEMA = listOf("labels", object({ file: STR, symbol: STR, word: STR, sentence: STR }));
+    FLOW_SCHEMA = listOf("steps", object({ text: STR, file: STR, symbol: STR }));
     building = /* @__PURE__ */ new Map();
-    LABEL_SCHEMA = {
-      type: "object",
-      required: ["labels"],
-      properties: { labels: { type: "array", items: {
-        type: "object",
-        required: ["file", "symbol", "word", "sentence"],
-        properties: { file: { type: "string" }, symbol: { type: "string" }, word: { type: "string" }, sentence: { type: "string" } }
-      } } }
-    };
-    LABEL_RULES2 = LABEL_RULES;
+    labelKey = (st, d) => `label:${d.file}:${d.name}:${hash(st.index.body(d))}`;
     LABEL_CAP = 80;
+    allChanged = (st) => [...st.changed.values()].flat();
+    labelTodo = (st) => allChanged(st).filter((s) => !cacheGet(labelKey(st, s)));
+    symbolCode = (st, s) => st.index.body({ ...s, endLine: Math.min(s.endLine, s.startLine + 60) });
     created = /* @__PURE__ */ new Map();
     whyKey = (key, path) => `why:${key}:${path}`;
+    flowInput = (st, question) => ({ question, intent: intent(st), changedFiles: st.files.map((f) => f.path) });
   }
 });
 

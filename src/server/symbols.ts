@@ -1,4 +1,4 @@
-// Prototype code intel: regex + brace/indent scanning. Stands in for tree-sitter/LSP (SPEC §10).
+// Prototype code intel: regex + brace/indent scanning, in place of tree-sitter or an LSP.
 // Good enough to find definitions, their line ranges, and "does A's body mention B".
 import type { Language } from '../shared/types.ts'
 
@@ -116,7 +116,7 @@ export function extractDefs(file: string, content: string, lang = languageOf(fil
   return defs
 }
 
-export function sliceLines(content: string, start: number, end: number): string {
+function sliceLines(content: string, start: number, end: number): string {
   return content.split('\n').slice(start - 1, end).join('\n')
 }
 
