@@ -19,7 +19,7 @@ Install the pr-xray skill for yourself from https://github.com/miladd3/pr-xray.
 4. Check it runs: node <that folder>/app/pr-xray.mjs --help
 5. Do not create a factory.yaml in my repos. pr-xray works without one: the AI check decides which
    files are important. Add a rule only if I ask, or when you are sure a path is always important.
-6. Tell me where you installed it and that I can now say "review PR <link>", "review branch <name>"
+6. Tell me where you installed it and that I can now type "/pr-xray" followed by what to review, e.g. "/pr-xray review PR <link>", "review branch <name>"
    or "review my uncommitted changes".
 ```
 
@@ -45,7 +45,16 @@ git clone --depth 1 https://github.com/miladd3/pr-xray /tmp/pr-xray
 cp -r /tmp/pr-xray/skills/pr-xray ~/.claude/skills/     # or ~/.copilot/skills/
 ```
 
-Then tell your coding agent: *"review PR https://github.com/acme/shop/pull/42"*, *"review branch feature/retry against main"*, or *"let me review what you just wrote"* (uncommitted changes). It opens the page for you.
+Then tell your coding agent what you want to review, in your own words. It opens the page for you:
+
+```text
+/pr-xray I want to merge this https://github.com/acme/shop/pull/42
+/pr-xray on my uncommitted changes
+/pr-xray compare feature/retry with main
+/pr-xray the last 3 commits
+```
+
+`/pr-xray` works in agents with slash commands for skills (e.g. Claude Code). In any agent you can also just say `review PR https://github.com/acme/shop/pull/42` or `let me review what you just wrote`.
 
 ![pr-xray review page](docs/screenshot.png)
 <!-- TODO: replace with a GIF of hover → ask → flow on the demo repo -->
