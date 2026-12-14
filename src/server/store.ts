@@ -16,11 +16,10 @@ interface Data {
   approvals: Record<string, { decision: 'approved' | 'changes_requested'; at: string }>
   threads: ThreadRec[]
   flows: FlowRec[]
-  recent: { repo: string; base: string; head: string; at: string }[]
   refs: Record<string, ReviewRef>
 }
 
-const empty = (): Data => ({ version: 1, seq: 0, cache: {}, fileState: {}, approvals: {}, threads: [], flows: [], recent: [], refs: {} })
+const empty = (): Data => ({ version: 1, seq: 0, cache: {}, fileState: {}, approvals: {}, threads: [], flows: [], refs: {} })
 
 function load(): Data {
   try {
@@ -126,15 +125,6 @@ export function saveFlow(reviewKey: string, question: string, steps: FlowStep[])
   save()
   const { reviewKey: _k, ...out } = f
   return clone(out)
-}
-
-export function touchRecent(repo: string, base: string, head: string) {
-  data.recent = [{ repo, base, head, at: now() }, ...data.recent.filter((r) => !(r.repo === repo && r.base === base && r.head === head))].slice(0, 10)
-  save()
-}
-
-export function recent() {
-  return clone(data.recent)
 }
 
 /** Remember what a review key points at, so /review/<key> links work after a restart. */

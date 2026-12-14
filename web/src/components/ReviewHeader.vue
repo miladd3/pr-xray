@@ -33,7 +33,7 @@ const meta = computed(() => {
 
 <template>
   <header class="review-header">
-    <RouterLink to="/" class="review-header-home" aria-label="pr-xray home">X</RouterLink>
+    <span class="review-header-logo" aria-hidden="true">X</span>
 
     <div class="review-header-titles">
       <h1 class="review-header-title">{{ title }}</h1>
@@ -97,7 +97,7 @@ const meta = computed(() => {
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
 }
-.review-header-home {
+.review-header-logo {
   display: grid;
   place-items: center;
   width: 28px;
@@ -106,7 +106,6 @@ const meta = computed(() => {
   background: var(--color-accent);
   color: var(--color-accent-text);
   font-weight: 800;
-  text-decoration: none;
 }
 .review-header-titles {
   display: grid;

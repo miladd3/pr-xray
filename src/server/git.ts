@@ -19,17 +19,6 @@ export async function mergeBase(repo: string, a: string, b: string): Promise<str
   return (await git(repo, ['merge-base', a, b])).trim()
 }
 
-export async function listBranches(repo: string): Promise<string[]> {
-  const out = await git(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'])
-  return out.split('\n').filter(Boolean)
-}
-
-export async function defaultBranch(repo: string): Promise<string> {
-  const branches = await listBranches(repo)
-  for (const b of ['main', 'master', 'origin/main', 'origin/master']) if (branches.includes(b)) return b
-  return branches[0] ?? 'HEAD'
-}
-
 export async function commits(repo: string, from: string, to: string) {
   const out = await git(repo, ['log', '--format=%H%x1f%s%x1f%b%x1e', `${from}..${to}`])
   return out

@@ -17,8 +17,6 @@ export interface ServerInfo { name: string; version: string; pid: number }
 
 export function defineRoutes(info: ServerInfo) {
   route('GET', '/api/health', () => info)
-  route('GET', '/api/recent', () => db.recent())
-  route('GET', '/api/branches', (_, q) => review.branches(q.get('repo') ?? ''))
   route('POST', '/api/reviews', (_, __, b) => review.openReview(b))
   route('GET', '/api/reviews/:key', (p) => review.getReview(p.key))
   route('GET', '/api/reviews/:key/file', (p, q) => review.fileView(p.key, q.get('path') ?? ''))
@@ -103,7 +101,6 @@ export function listen(opts: { host: string; port: number; dist: string }): Prom
     server.listen(opts.port, opts.host, () => {
       const addr = server.address()
       resolve({ port: typeof addr === 'object' && addr ? addr.port : opts.port })
-
     })
   })
 }

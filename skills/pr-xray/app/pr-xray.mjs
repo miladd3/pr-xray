@@ -307,15 +307,6 @@ async function resolveSha(repo, ref) {
 async function mergeBase(repo, a, b) {
   return (await git2(repo, ["merge-base", a, b])).trim();
 }
-async function listBranches(repo) {
-  const out = await git2(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes"]);
-  return out.split("\n").filter(Boolean);
-}
-async function defaultBranch(repo) {
-  const branches2 = await listBranches(repo);
-  for (const b of ["main", "master", "origin/main", "origin/master"]) if (branches2.includes(b)) return b;
-  return branches2[0] ?? "HEAD";
-}
 async function commits(repo, from, to) {
   const out = await git2(repo, ["log", "--format=%H%x1f%s%x1f%b%x1e", `${from}..${to}`]);
   return out.split("").map((r) => r.trim()).filter(Boolean).map((r) => {
@@ -419,14 +410,12 @@ __export(store_exports, {
   getRef: () => getRef,
   lastApproval: () => lastApproval,
   publicThreadById: () => publicThreadById,
-  recent: () => recent,
   saveFlow: () => saveFlow,
   saveRef: () => saveRef,
   saveThread: () => saveThread,
   setFileState: () => setFileState,
   thread: () => thread,
-  threads: () => threads,
-  touchRecent: () => touchRecent
+  threads: () => threads
 });
 import { mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { dirname } from "node:path";
@@ -509,13 +498,6 @@ function saveFlow(reviewKey, question, steps) {
   const { reviewKey: _k, ...out } = f;
   return clone(out);
 }
-function touchRecent(repo, base, head) {
-  data.recent = [{ repo, base, head, at: now() }, ...data.recent.filter((r) => !(r.repo === repo && r.base === base && r.head === head))].slice(0, 10);
-  save();
-}
-function recent() {
-  return clone(data.recent);
-}
 function saveRef(key, ref) {
   data.refs[key] = ref;
   save();
@@ -528,7 +510,7 @@ var init_store = __esm({
   "src/server/store.ts"() {
     "use strict";
     init_paths();
-    empty = () => ({ version: 1, seq: 0, cache: {}, fileState: {}, approvals: {}, threads: [], flows: [], recent: [], refs: {} });
+    empty = () => ({ version: 1, seq: 0, cache: {}, fileState: {}, approvals: {}, threads: [], flows: [], refs: {} });
     data = load();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     clone = (v) => structuredClone(v);
@@ -8301,7 +8283,6 @@ var review_exports = {};
 __export(review_exports, {
   ask: () => ask,
   askPrompt: () => askPrompt2,
-  branches: () => branches,
   cleanupWorktrees: () => cleanupWorktrees,
   decide: () => decide,
   ensureOpen: () => ensureOpen,
@@ -8327,12 +8308,10 @@ import { execFileSync } from "node:child_process";
 async function openReview(ref) {
   const repo = resolve2(ref.repo);
   if (!existsSync2(resolve2(repo, ".git")) && !existsSync2(resolve2(repo, "HEAD"))) throw new Error(`not a git repo: ${repo}`);
-  const base = ref.base || await defaultBranch(repo);
   const headSha = await resolveSha(repo, ref.head);
-  const baseSha = await mergeBase(repo, await resolveSha(repo, base), headSha);
+  const baseSha = await mergeBase(repo, await resolveSha(repo, ref.base), headSha);
   const key = hash(`${repo}|${baseSha}|${headSha}`);
-  touchRecent(repo, base, ref.head);
-  const full = { ...ref, repo, base };
+  const full = { ...ref, repo };
   saveRef(key, full);
   if (!states.has(key)) {
     let p = building.get(key);
@@ -8867,10 +8846,6 @@ function retryAi(key) {
   }
   return getReview(key);
 }
-async function branches(repo) {
-  const r = resolve2(repo);
-  return { branches: await listBranches(r), default: await defaultBranch(r) };
-}
 var states, hash, httpError, MAX_DIFF, STR, object, listOf, OVERVIEW_SCHEMA, LABEL_SCHEMA, FLOW_SCHEMA, building, labelKey, LABEL_CAP, allChanged, labelTodo, symbolCode, created, whyKey, flowInput;
 var init_review = __esm({
   "src/server/review.ts"() {
@@ -8923,8 +8898,6 @@ function route(method, path, h) {
 }
 function defineRoutes(info) {
   route("GET", "/api/health", () => info);
-  route("GET", "/api/recent", () => recent());
-  route("GET", "/api/branches", (_, q) => branches(q.get("repo") ?? ""));
   route("POST", "/api/reviews", (_, __, b) => openReview(b));
   route("GET", "/api/reviews/:key", (p) => getReview(p.key));
   route("GET", "/api/reviews/:key/file", (p, q) => fileView(p.key, q.get("path") ?? ""));
@@ -9003,7 +8976,6 @@ var init_http = __esm({
   "src/server/http.ts"() {
     "use strict";
     init_review();
-    init_store();
     init_agent();
     routes = [];
     MIME = {

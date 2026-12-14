@@ -54,13 +54,10 @@ const FLOW_SCHEMA = listOf('steps', object({ text: STR, file: STR, symbol: STR }
 export async function openReview(ref: ReviewRef): Promise<Review> {
   const repo = resolve(ref.repo)
   if (!existsSync(resolve(repo, '.git')) && !existsSync(resolve(repo, 'HEAD'))) throw new Error(`not a git repo: ${repo}`)
-  const base = ref.base || (await git.defaultBranch(repo))
   const headSha = await git.resolveSha(repo, ref.head)
-  const baseSha = await git.mergeBase(repo, await git.resolveSha(repo, base), headSha)
+  const baseSha = await git.mergeBase(repo, await git.resolveSha(repo, ref.base), headSha)
   const key = hash(`${repo}|${baseSha}|${headSha}`)
-  db.touchRecent(repo, base, ref.head)
-  const full = { ...ref, repo, base }
-
+  const full = { ...ref, repo }
   db.saveRef(key, full)
   if (!states.has(key)) {
     let p = building.get(key)
@@ -594,9 +591,4 @@ export function retryAi(key: string) {
   if (st.aiStatus === 'error') { st.aiStatus = 'pending'; st.settled = Promise.all([st.settled, runOverview(st)]) }
   if (st.labelsStatus === 'error') { st.labelsStatus = 'pending'; st.settled = Promise.all([st.settled, runLabels(st)]) }
   return getReview(key)
-}
-
-export async function branches(repo: string) {
-  const r = resolve(repo)
-  return { branches: await git.listBranches(r), default: await git.defaultBranch(r) }
 }
