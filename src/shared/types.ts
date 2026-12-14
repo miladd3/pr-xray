@@ -1,7 +1,8 @@
 // Types shared by the server and the web UI.
 
 export type FileClass = 'important' | 'boring'
-export type ClassSource = 'rule' | 'default' | 'ai' | 'human'
+/** 'generated': `.gitattributes` marks the file `linguist-generated`, so it stays boring and the AI skips it. */
+export type ClassSource = 'rule' | 'default' | 'ai' | 'human' | 'generated'
 export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed'
 export type ChangeKind = 'added' | 'changed' | 'used'
 /** 'chat': no AI CLI. Summaries and labels come from the chat agent that started pr-xray (`pr-xray load`),
@@ -33,6 +34,8 @@ export interface ChangedFile {
   classSource: ClassSource
   /** Rule class before AI/human changes, so the UI can explain the decision. */
   ruleClass: FileClass
+  /** Marked `linguist-generated` in `.gitattributes`: always boring, left out of the AI's diff and labels. */
+  generated?: boolean
   aiReason?: string
   summary?: string
   /** Why the change needed this file, in simple words (AI). */

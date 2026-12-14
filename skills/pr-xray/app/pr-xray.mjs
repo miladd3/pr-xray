@@ -293,12 +293,13 @@ var init_agent = __esm({
 
 // src/server/git.ts
 import { execFile as execFile2, spawn as spawn2 } from "node:child_process";
-function git2(repo, args) {
+function git2(repo, args, input) {
   return new Promise((resolve4, reject) => {
-    execFile2("git", ["-C", repo, ...args], { maxBuffer: 256 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const proc = execFile2("git", ["-C", repo, ...args], { maxBuffer: 256 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`git ${args[0]} failed: ${stderr || err.message}`));
       else resolve4(stdout);
     });
+    if (input !== void 0) proc.stdin?.end(input);
   });
 }
 async function resolveSha(repo, ref) {
@@ -336,12 +337,23 @@ async function fileAt(repo, sha, path) {
     return null;
   }
 }
-async function unifiedDiff(repo, from, to, context = 3) {
-  return git2(repo, ["diff", "-M", `-U${context}`, from, to]);
+async function unifiedDiff(repo, from, to, exclude = [], context = 3) {
+  const pathspec = exclude.length ? ["--", ".", ...exclude.map((p) => `:(exclude,literal)${p}`)] : [];
+  return git2(repo, ["diff", "-M", `-U${context}`, from, to, ...pathspec]);
 }
-async function lineChanges(repo, from, to, path, oldPath) {
+async function generatedPaths(repo, sha, paths) {
+  if (!paths.length) return /* @__PURE__ */ new Set();
+  const input = paths.join("\0") + "\0";
+  const args = ["-z", "--stdin", "linguist-generated"];
+  const out = await git2(repo, ["check-attr", `--source=${sha}`, ...args], input).catch(() => git2(repo, ["check-attr", ...args], input)).catch(() => "");
+  const parts = out.split("\0");
+  const found = /* @__PURE__ */ new Set();
+  for (let i = 0; i + 2 < parts.length; i += 3) if (parts[i + 2] === "set" || parts[i + 2] === "true") found.add(parts[i]);
+  return found;
+}
+async function lineChanges(repo, from, to, path, oldPath, text = false) {
   const paths = oldPath ? [oldPath, path] : [path];
-  const out = await git2(repo, ["diff", "-M", "-U0", from, to, "--", ...paths]);
+  const out = await git2(repo, ["diff", "-M", "-U0", ...text ? ["--text"] : [], from, to, "--", ...paths]);
   const addedLines = [];
   const removed = [];
   let newLine = 0;
@@ -8269,7 +8281,7 @@ Rules:
 ${code}
 ${"`".repeat(ticks)}`;
     };
-    fileList = (files) => files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, rule: ${f.ruleClass})`).join("\n");
+    fileList = (files) => files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, ${f.generated ? "generated build output, not in the diff: summarize it as rebuilt output, never risky" : `rule: ${f.ruleClass}`})`).join("\n");
     AnswerError = class extends Error {
       status = 400;
     };
@@ -8336,21 +8348,23 @@ async function settled(key) {
 }
 async function build(key, ref, baseSha, headSha) {
   const repo = ref.repo;
-  const [names, commits2, diff, cfgText, tree] = await Promise.all([
+  const [names, commits2, cfgText, tree] = await Promise.all([
     changedFiles(repo, baseSha, headSha),
     commits(repo, baseSha, headSha),
-    unifiedDiff(repo, baseSha, headSha),
     fileAt(repo, headSha, "factory.yaml"),
     listTree(repo, headSha)
   ]);
+  const generated = await generatedPaths(repo, headSha, [.../* @__PURE__ */ new Set([...tree, ...names.map((n) => n.path)])]);
+  const diff = await unifiedDiff(repo, baseSha, headSha, names.filter((n) => generated.has(n.path)).map((n) => n.path));
   const index = new SymbolIndex();
-  const codeFiles = tree.filter((p) => languageOf(p) !== "text" && !p.includes("node_modules/")).slice(0, 4e3);
+  const codeFiles = tree.filter((p) => languageOf(p) !== "text" && !p.includes("node_modules/") && !generated.has(p)).slice(0, 4e3);
   for (const [p, c] of await readMany(repo, headSha, codeFiles)) index.add(p, c);
   const cfg = parseConfig(cfgText);
   const files = [];
   const changed = /* @__PURE__ */ new Map();
   for (const n of names) {
-    const { addedLines, removed } = await lineChanges(repo, baseSha, headSha, n.path, n.oldPath);
+    const gen = generated.has(n.path);
+    const { addedLines, removed } = await lineChanges(repo, baseSha, headSha, n.path, n.oldPath, gen);
     const deletions = removed.reduce((s, b) => s + b.lines.length, 0);
     const rule = classify(n.path, cfg);
     files.push({
@@ -8360,9 +8374,11 @@ async function build(key, ref, baseSha, headSha) {
       language: languageOf(n.path),
       additions: addedLines.length,
       deletions,
-      ruleClass: rule.class
+      ruleClass: gen ? "boring" : rule.class,
+      ...gen ? { generated: true } : {}
     });
-    if (n.status !== "deleted") {
+    if (gen) changed.set(n.path, []);
+    else if (n.status !== "deleted") {
       const content = index.files.get(n.path) ?? await fileAt(repo, headSha, n.path) ?? "";
       const baseContent = n.status === "added" ? "" : await fileAt(repo, baseSha, n.oldPath ?? n.path) ?? "";
       changed.set(n.path, symbolChanges(n.path, content, baseContent, addedLines, removed).filter((s) => s.change !== "used"));
@@ -8413,8 +8429,8 @@ function getReview(key) {
   const files = st.files.map((f) => {
     const ai = ov?.files.find((x) => x.path === f.path);
     let cls = f.ruleClass;
-    let source = classify(f.path, st.cfg).source;
-    if (ai?.risky && st.cfg.aiFlags && cls === "boring") {
+    let source = f.generated ? "generated" : classify(f.path, st.cfg).source;
+    if (ai?.risky && st.cfg.aiFlags && cls === "boring" && !f.generated) {
       cls = "important";
       source = "ai";
     }
@@ -8427,7 +8443,7 @@ function getReview(key) {
       ...f,
       class: cls,
       classSource: source,
-      aiReason: ai?.risky ? ai.reason : void 0,
+      aiReason: ai?.risky && !f.generated ? ai.reason : void 0,
       summary: ai?.summary,
       why: ai?.why || cacheGet(whyKey(key, f.path)),
       reviewed: s?.reviewed ?? false
@@ -8595,7 +8611,7 @@ async function fileView(key, path) {
     return { path, language: f.language, content: "", addedLines: [], removed: [{ beforeLine: 1, lines: old.split("\n") }], knownSymbols: [] };
   }
   const content = st.index.files.get(path) ?? await fileAt(st.ref.repo, st.headSha, path) ?? "";
-  const { addedLines, removed } = f.status === "unchanged" ? { addedLines: [], removed: [] } : await lineChanges(st.ref.repo, st.baseSha, st.headSha, path, "oldPath" in f ? f.oldPath : void 0);
+  const { addedLines, removed } = f.status === "unchanged" ? { addedLines: [], removed: [] } : await lineChanges(st.ref.repo, st.baseSha, st.headSha, path, "oldPath" in f ? f.oldPath : void 0, "generated" in f && !!f.generated);
   const words = new Set(content.match(/[A-Za-z_$][\w$]{2,}/g) ?? []);
   const knownSymbols = [...words].filter((w) => st.index.byName.has(w));
   return { path, language: f.language, content, addedLines, removed, knownSymbols };

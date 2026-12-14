@@ -1,0 +1,4 @@
+# Build output of `npm run build`, committed so the skill runs without an install.
+# Marked generated: GitHub collapses it in PRs, `git diff` skips it, and pr-xray keeps it boring and out of the AI's view.
+skills/pr-xray/app/pr-xray.mjs linguist-generated=true -diff
+skills/pr-xray/app/web/** linguist-generated=true -diff

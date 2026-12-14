@@ -45,11 +45,13 @@ const fence = (code: string) => {
   return `${'`'.repeat(ticks)}\n${code}\n${'`'.repeat(ticks)}`
 }
 
-interface FileLine { path: string; status: string; additions: number; deletions: number; ruleClass: string }
+interface FileLine { path: string; status: string; additions: number; deletions: number; ruleClass: string; generated?: boolean }
 
 /** One line per changed file, with the class the repo's rules gave it. */
 export const fileList = (files: FileLine[]) =>
-  files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, rule: ${f.ruleClass})`).join('\n')
+  files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, ${f.generated
+    ? 'generated build output, not in the diff: summarize it as rebuilt output, never risky'
+    : `rule: ${f.ruleClass}`})`).join('\n')
 
 export function taskMarkdown(t: {
   title: string

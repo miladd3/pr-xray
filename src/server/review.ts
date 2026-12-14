@@ -89,27 +89,31 @@ export async function settled(key: string) {
 
 async function build(key: string, ref: ReviewRef, baseSha: string, headSha: string): Promise<State> {
   const repo = ref.repo
-  const [names, commits, diff, cfgText, tree] = await Promise.all([
+  const [names, commits, cfgText, tree] = await Promise.all([
     git.changedFiles(repo, baseSha, headSha),
     git.commits(repo, baseSha, headSha),
-    git.unifiedDiff(repo, baseSha, headSha),
     git.fileAt(repo, headSha, 'factory.yaml'),
     git.listTree(repo, headSha),
   ])
+  // Generated files (bundles, build output) stay out of the AI's diff, the labels and the symbol index.
+  const generated = await git.generatedPaths(repo, headSha, [...new Set([...tree, ...names.map((n) => n.path)])])
+  const diff = await git.unifiedDiff(repo, baseSha, headSha, names.filter((n) => generated.has(n.path)).map((n) => n.path))
   const index = new SymbolIndex()
-  const codeFiles = tree.filter((p) => languageOf(p) !== 'text' && !p.includes('node_modules/')).slice(0, 4000)
+  const codeFiles = tree.filter((p) => languageOf(p) !== 'text' && !p.includes('node_modules/') && !generated.has(p)).slice(0, 4000)
   for (const [p, c] of await git.readMany(repo, headSha, codeFiles)) index.add(p, c)
 
   const cfg = parseConfig(cfgText)
   const files: State['files'] = []
   const changed = new Map<string, SymbolInfo[]>()
   for (const n of names) {
-    const { addedLines, removed } = await git.lineChanges(repo, baseSha, headSha, n.path, n.oldPath)
+    const gen = generated.has(n.path)
+    const { addedLines, removed } = await git.lineChanges(repo, baseSha, headSha, n.path, n.oldPath, gen)
     const deletions = removed.reduce((s, b) => s + b.lines.length, 0)
     const rule = classify(n.path, cfg)
     files.push({ path: n.path, oldPath: n.oldPath, status: n.status, language: languageOf(n.path),
-      additions: addedLines.length, deletions, ruleClass: rule.class })
-    if (n.status !== 'deleted') {
+      additions: addedLines.length, deletions, ruleClass: gen ? 'boring' : rule.class, ...(gen ? { generated: true } : {}) })
+    if (gen) changed.set(n.path, [])
+    else if (n.status !== 'deleted') {
       const content = index.files.get(n.path) ?? (await git.fileAt(repo, headSha, n.path)) ?? ''
       const baseContent = n.status === 'added' ? '' : ((await git.fileAt(repo, baseSha, n.oldPath ?? n.path)) ?? '')
       changed.set(n.path, symbolChanges(n.path, content, baseContent, addedLines, removed).filter((s) => s.change !== 'used'))
@@ -151,8 +155,8 @@ export function getReview(key: string): Review {
   const files: ChangedFile[] = st.files.map((f) => {
     const ai = ov?.files.find((x) => x.path === f.path)
     let cls = f.ruleClass
-    let source: ChangedFile['classSource'] = classify(f.path, st.cfg).source
-    if (ai?.risky && st.cfg.aiFlags && cls === 'boring') {
+    let source: ChangedFile['classSource'] = f.generated ? 'generated' : classify(f.path, st.cfg).source
+    if (ai?.risky && st.cfg.aiFlags && cls === 'boring' && !f.generated) {
       cls = 'important'
       source = 'ai'
     }
@@ -161,7 +165,7 @@ export function getReview(key: string): Review {
       cls = s.override
       source = 'human'
     }
-    return { ...f, class: cls, classSource: source, aiReason: ai?.risky ? ai.reason : undefined,
+    return { ...f, class: cls, classSource: source, aiReason: ai?.risky && !f.generated ? ai.reason : undefined,
       summary: ai?.summary, why: ai?.why || db.cacheGet<string>(whyKey(key, f.path)), reviewed: s?.reviewed ?? false }
   })
   return {
@@ -326,7 +330,7 @@ export async function fileView(key: string, path: string): Promise<FileView> {
   const content = st.index.files.get(path) ?? (await git.fileAt(st.ref.repo, st.headSha, path)) ?? ''
   const { addedLines, removed } = f.status === 'unchanged'
     ? { addedLines: [], removed: [] }
-    : await git.lineChanges(st.ref.repo, st.baseSha, st.headSha, path, 'oldPath' in f ? f.oldPath : undefined)
+    : await git.lineChanges(st.ref.repo, st.baseSha, st.headSha, path, 'oldPath' in f ? f.oldPath : undefined, 'generated' in f && !!f.generated)
   const words = new Set(content.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])
   const knownSymbols = [...words].filter((w) => st.index.byName.has(w))
   return { path, language: f.language, content, addedLines, removed, knownSymbols }

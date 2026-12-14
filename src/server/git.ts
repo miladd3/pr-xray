@@ -2,12 +2,13 @@
 import { execFile, spawn } from 'node:child_process'
 import type { FileStatus, RemovedBlock } from '../shared/types.ts'
 
-function git(repo: string, args: string[]): Promise<string> {
+function git(repo: string, args: string[], input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', ['-C', repo, ...args], { maxBuffer: 256 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const proc = execFile('git', ['-C', repo, ...args], { maxBuffer: 256 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`git ${args[0]} failed: ${stderr || err.message}`))
       else resolve(stdout)
     })
+    if (input !== undefined) proc.stdin?.end(input)
   })
 }
 
@@ -61,14 +62,32 @@ export async function fileAt(repo: string, sha: string, path: string): Promise<s
   }
 }
 
-export async function unifiedDiff(repo: string, from: string, to: string, context = 3): Promise<string> {
-  return git(repo, ['diff', '-M', `-U${context}`, from, to])
+/** The diff of the whole change, leaving out `exclude` (e.g. generated files). */
+export async function unifiedDiff(repo: string, from: string, to: string, exclude: string[] = [], context = 3): Promise<string> {
+  const pathspec = exclude.length ? ['--', '.', ...exclude.map((p) => `:(exclude,literal)${p}`)] : []
+  return git(repo, ['diff', '-M', `-U${context}`, from, to, ...pathspec])
 }
 
-/** Added line numbers (in the new file) and removed blocks, from a zero-context diff. */
-export async function lineChanges(repo: string, from: string, to: string, path: string, oldPath?: string) {
+/** Paths that `.gitattributes` at commit `sha` marks `linguist-generated` (build output, bundles, lockfiles). */
+export async function generatedPaths(repo: string, sha: string, paths: string[]): Promise<Set<string>> {
+  if (!paths.length) return new Set()
+  const input = paths.join('\0') + '\0'
+  const args = ['-z', '--stdin', 'linguist-generated']
+  // --source reads .gitattributes from the commit (git 2.40+); older git falls back to the working tree.
+  const out = await git(repo, ['check-attr', `--source=${sha}`, ...args], input)
+    .catch(() => git(repo, ['check-attr', ...args], input))
+    .catch(() => '')
+  const parts = out.split('\0')
+  const found = new Set<string>()
+  for (let i = 0; i + 2 < parts.length; i += 3) if (parts[i + 2] === 'set' || parts[i + 2] === 'true') found.add(parts[i])
+  return found
+}
+
+/** Added line numbers (in the new file) and removed blocks, from a zero-context diff.
+ *  `text`: diff it as text even if `.gitattributes` says `-diff` (generated files often do). */
+export async function lineChanges(repo: string, from: string, to: string, path: string, oldPath?: string, text = false) {
   const paths = oldPath ? [oldPath, path] : [path]
-  const out = await git(repo, ['diff', '-M', '-U0', from, to, '--', ...paths])
+  const out = await git(repo, ['diff', '-M', '-U0', ...(text ? ['--text'] : []), from, to, '--', ...paths])
   const addedLines: number[] = []
   const removed: RemovedBlock[] = []
   let newLine = 0
