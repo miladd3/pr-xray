@@ -57,7 +57,13 @@ export function useReview() {
     poll()
   }
 
-  return { review, error, loading, important, boring, reviewedCount, canApprove, open, update, decide, retryAi }
+  /** A file's "why" arrived after the review loaded: show it without a reload. */
+  function learnWhy(path: string, why: string) {
+    const f = review.value?.files.find((x) => x.path === path)
+    if (f) f.why = why
+  }
+
+  return { review, error, loading, important, boring, reviewedCount, canApprove, open, update, decide, retryAi, learnWhy }
 }
 
 export function useFileView(key: () => string | undefined) {

@@ -7,16 +7,26 @@
 export interface Overview {
   overall: string
   boringSummary: string
-  files: { path: string; summary: string; risky: boolean; reason: string }[]
+  files: { path: string; summary: string; risky: boolean; reason: string; why: string }[]
 }
 
 export interface Label { file: string; symbol: string; word: string; sentence: string }
 
 export interface TaskSymbol { file: string; name: string; kind: string; change: string; startLine: number; endLine: number; code: string }
 
+/** Why a file is part of the change, for someone who doesn't know the code. */
+export const WHY_RULES = `- 2-4 short sentences in simple words that a non-expert can follow. No jargon; if a code name is needed, say what it is.
+- Tie it to the goal of the change (the intent): what this file does for that goal, and what would be missing or broken without it.
+- If the file seems unrelated to the intent, say so plainly.`
+
 export const OVERVIEW_RULES = `- overall: 1-2 sentences on what this change does.
 - boringSummary: one line summarizing all files classed boring, e.g. "added 3 DTOs, updated 2 tests".
-- files: for EVERY changed file: summary (max 12 words), risky (true only if a reviewer must look: security/auth, money, data loss, public API change, behaviour change not described in the intent), reason (short, empty if not risky).`
+- files: for EVERY changed file:
+  - summary: max 12 words.
+  - risky: true only if a reviewer must look: security/auth, money, data loss, public API change, behaviour change not described in the intent.
+  - reason: short, empty if not risky.
+  - why: why this change needed this file, i.e. why it was changed, created or deleted.
+${WHY_RULES.replace(/^/gm, '    ')}`
 
 export const LABEL_RULES = `For each symbol give:
 - word: ONE lowercase verb or noun saying what it does (e.g. pays, validates, retries, config, dto).
@@ -49,7 +59,7 @@ export function taskMarkdown(t: {
   const example = {
     overall: '<what the change does, 1-2 sentences>',
     boringSummary: '<one line about the boring files>',
-    files: [{ path: '<changed file path>', summary: '<max 12 words>', risky: false, reason: '' }],
+    files: [{ path: '<changed file path>', summary: '<max 12 words>', risky: false, reason: '', why: '<2-4 simple sentences>' }],
     labels: [{ file: '<file as listed>', symbol: '<symbol as listed>', word: '<one word>', sentence: '<one sentence>' }],
   }
   return `# pr-xray task: summarize and label ${t.title}
@@ -123,13 +133,13 @@ export function validateAnswer(text: string, expect: { files: string[]; symbols:
   else {
     const bad: string[] = []
     for (const [i, f] of raw.files.entries()) {
-      if (!f || !isStr(f.path) || !isStr(f.summary) || typeof f.risky !== 'boolean' || (f.reason !== undefined && !isStr(f.reason))) {
+      if (!f || !isStr(f.path) || !isStr(f.summary) || typeof f.risky !== 'boolean' || (f.reason !== undefined && !isStr(f.reason)) || !isStr(f.why) || !f.why.trim()) {
         bad.push(`files[${i}]`)
         continue
       }
-      if (expect.files.includes(f.path)) files.push({ path: f.path, summary: f.summary.trim(), risky: f.risky, reason: (f.reason ?? '').trim() })
+      if (expect.files.includes(f.path)) files.push({ path: f.path, summary: f.summary.trim(), risky: f.risky, reason: (f.reason ?? '').trim(), why: f.why.trim() })
     }
-    if (bad.length) problems.push(`${sample(bad)} must each have path (string), summary (string), risky (true or false) and reason (string)`)
+    if (bad.length) problems.push(`${sample(bad)} must each have path (string), summary (string), risky (true or false), reason (string) and why (non-empty string)`)
     const missing = expect.files.filter((p) => !files.some((f) => f.path === p))
     if (missing.length && !bad.length) problems.push(`"files" has no entry for: ${sample(missing)}`)
   }
@@ -174,6 +184,23 @@ ${whereCode(a.sha, a.checkout)}
 ${a.context}${earlier}
 
 Question: ${a.question}`
+}
+
+/** Why one file is part of the change. Used for an on-demand answer, by an AI CLI or pasted into a chat. */
+export function whyPrompt(a: { path: string; status: string; intent: string; changedFiles: string[]; fileDiff: string; forChat?: { sha: string; checkout?: string } }): string {
+  const verb = a.status === 'added' ? 'created' : a.status === 'deleted' ? 'deleted' : 'changed'
+  return `I'm reviewing a code change. Explain in simple words why ${a.path} was ${verb} by it.
+${a.forChat ? `${whereCode(a.forChat.sha, a.forChat.checkout)}\n` : ''}
+${WHY_RULES}
+Reply with only the explanation, no heading.
+
+Intent of the change (commit messages):
+${a.intent}
+
+All changed files: ${a.changedFiles.join(', ')}
+
+Diff of ${a.path}:
+${fence(a.fileDiff || '(no diff text)')}`
 }
 
 export function flowPrompt(a: { question: string; sha: string; checkout?: string; intent: string; changedFiles: string[] }): string {

@@ -5,6 +5,7 @@ import { useReview, useFileView } from '@/composables/useReview'
 import { useHover } from '@/composables/useHover'
 import { useAsk } from '@/composables/useAsk'
 import { useFlows } from '@/composables/useFlows'
+import { useWhy } from '@/composables/useWhy'
 import ReviewHeader from '@/components/ReviewHeader.vue'
 import FileList from '@/components/FileList.vue'
 import FileHeader from '@/components/FileHeader.vue'
@@ -12,17 +13,22 @@ import FlowPanel from '@/components/FlowPanel.vue'
 import AskPanel from '@/components/AskPanel.vue'
 import CodeView from '@/components/CodeView.vue'
 import TabBar from '@/components/TabBar.vue'
+import WhyModal from '@/components/WhyModal.vue'
 import type { FlowStep } from '@shared/types'
 import { READ_ONLY_MESSAGE } from '@/lib/http'
 
 const route = useRoute()
 const router = useRouter()
-const { review, error, loading, important, boring, reviewedCount, canApprove, open, update, decide, retryAi } = useReview()
+const { review, error, loading, important, boring, reviewedCount, canApprove, open, update, decide, retryAi, learnWhy } = useReview()
 const key = () => review.value?.key
 const fileView = useFileView(key)
 const hover = useHover(key)
 const ask = useAsk(key)
 const flows = useFlows(key)
+const why = useWhy(key, (path, text) => {
+  learnWhy(path, text)
+  if (why.file.value?.path === path) why.file.value = { ...why.file.value, why: text }
+})
 
 const codeView = ref<InstanceType<typeof CodeView>>()
 const selectedPath = computed(() => (route.query.file as string | undefined) ?? important.value[0]?.path ?? review.value?.files[0]?.path)
@@ -107,6 +113,10 @@ function gotoStep(s: FlowStep) {
   if (s.exists) select(s.file, s.line)
 }
 
+function showWhy() {
+  if (selected.value) why.show(selected.value, { chat: chatMode.value, canAsk: !aiBlocked.value })
+}
+
 function toggleClass() {
   const f = selected.value!
   update({ path: f.path, override: f.class === 'important' ? 'boring' : 'important' })
@@ -183,6 +193,7 @@ function toggleClass() {
             v-if="selected"
             :file="selected"
             :readonly="readOnly"
+            @why="showWhy"
             @toggle-class="toggleClass"
             @toggle-reviewed="update({ path: selected.path, reviewed: !selected.reviewed })"
           />
@@ -223,6 +234,16 @@ function toggleClass() {
           @dismiss="dismissSheet"
         />
       </div>
+
+      <WhyModal
+        :file="why.file.value"
+        :loading="why.loading.value"
+        :error="why.error.value"
+        :prompt="why.prompt.value"
+        :unavailable="readOnly ? 'This saved copy has no explanation for this file.' : aiBlocked"
+        @close="why.close"
+        @save-answer="why.saveAnswer"
+      />
     </template>
   </div>
 </template>

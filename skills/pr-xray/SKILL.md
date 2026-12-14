@@ -32,7 +32,7 @@ pr-xray opens a local review page for a set of changes. The user reads the page 
 
 3. The page is ready when the output has a line starting with `http://127.0.0.1:`. Give the user that exact URL and tell them:
    - It runs only on their machine. pr-xray uploads nothing itself. AI help comes from their own logged-in `claude` or `codex` CLI, or, without one, from their AI chat (you).
-   - They can hover a name for its label, click it to ask about it, and use the Flow tab to trace what runs.
+   - They can hover a name for its label, click it to ask about it, use the Flow tab to trace what runs, and click "Why was this file changed?" above any file for a plain explanation.
    - To stop it later, they run the command printed after `Stop it with:`.
 
    If the output also has a line starting with `pr-xray: chat task:`, you aren't done yet: do step 4.
@@ -45,7 +45,7 @@ pr-xray opens a local review page for a set of changes. The user reads the page 
 
    1. Give the user the URL first and say the summaries and labels appear on the page in a minute.
    2. Read the task file at `<path>`. If your file tools can't open files outside the workspace, read it with `cat <path>` in the terminal.
-   3. Do what it says: write one JSON file with an overview, a summary and risk flag for every changed file, and a label for every listed symbol. Write it to the answer path the task names. If you can't write there, write it anywhere you're allowed to.
+   3. Do what it says: write one JSON file with an overview; for every changed file a summary, a risk flag and a simple-words "why" (why the change needed that file); and a label for every listed symbol. Write it to the answer path the task names. If you can't write there, write it anywhere you're allowed to.
    4. Run the `load` command the task gives. If you wrote the answer somewhere else, add that file's path at the end. If the command prints `pr-xray: error:`, fix the JSON as it says and run it again. If the answer file is inside the repo, delete it once loading succeeds.
    5. When it prints `loaded summaries for …`, tell the user the page has updated by itself and how many files are now marked important.
 

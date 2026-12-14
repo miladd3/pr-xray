@@ -153,7 +153,7 @@ export function getReview(key: string): Review {
       source = 'human'
     }
     return { ...f, class: cls, classSource: source, aiReason: aiReason ?? (ai?.risky ? ai.reason : undefined),
-      summary: ai?.summary, reviewed: s?.reviewed ?? false }
+      summary: ai?.summary, why: ai?.why || db.cacheGet<string>(whyKey(key, f.path)), reviewed: s?.reviewed ?? false }
   })
   return {
     key, ref: st.ref, baseSha: st.baseSha, headSha: st.headSha, commits: st.commits, files,
@@ -196,8 +196,8 @@ ${chat.OVERVIEW_RULES}`,
         type: 'object', required: ['overall', 'boringSummary', 'files'],
         properties: {
           overall: { type: 'string' }, boringSummary: { type: 'string' },
-          files: { type: 'array', items: { type: 'object', required: ['path', 'summary', 'risky', 'reason'],
-            properties: { path: { type: 'string' }, summary: { type: 'string' }, risky: { type: 'boolean' }, reason: { type: 'string' } } } },
+          files: { type: 'array', items: { type: 'object', required: ['path', 'summary', 'risky', 'reason', 'why'],
+            properties: { path: { type: 'string' }, summary: { type: 'string' }, risky: { type: 'boolean' }, reason: { type: 'string' }, why: { type: 'string' } } } },
         },
       },
     })
@@ -483,6 +483,42 @@ Question: ${input.question}`
     db.saveThread(id, messages)
   }
   return db.publicThreadById(id)
+}
+
+const whyKey = (key: string, path: string) => `why:${key}:${path}`
+
+function whyInput(st: State, path: string) {
+  const f = st.files.find((x) => x.path === path)
+  if (!f) throw Object.assign(new Error(`not a changed file: ${path}`), { status: 404 })
+  return { path, status: f.status, intent: intent(st), changedFiles: st.files.map((x) => x.path), fileDiff: fileDiff(st, path).slice(0, 30000) }
+}
+
+/** Why the change needed this file. From the overview pass when it has one; else asked now (AI CLI), or
+ *  saved from the answer the user pasted (chat mode). */
+export async function why(key: string, path: string, answer?: string): Promise<{ why: string }> {
+  const st = state(key)
+  const input = whyInput(st, path)
+  if (typeof answer === 'string') {
+    requireChat()
+    if (!answer.trim()) throw Object.assign(new Error('paste the answer first'), { status: 400 })
+    db.cacheSet(whyKey(key, path), answer.trim())
+    return { why: answer.trim() }
+  }
+  const known = getReview(key).files.find((f) => f.path === path)?.why
+  if (known) return { why: known }
+  requireAi()
+  const r = await runAgent({ priority: 'interactive', tier: 'fast', cwd: st.ref.repo, prompt: chat.whyPrompt(input) })
+  const text = r.text.trim()
+  if (!text) throw new Error('the AI returned an empty answer. Try again.')
+  db.cacheSet(whyKey(key, path), text)
+  return { why: text }
+}
+
+/** Chat mode: the prompt to paste into the user's own AI chat to ask why a file changed. */
+export function whyPrompt(key: string, path: string): ChatPrompt {
+  const st = state(key)
+  requireChat()
+  return { prompt: chat.whyPrompt({ ...whyInput(st, path), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) }
 }
 
 export function listFlows(key: string): Flow[] {

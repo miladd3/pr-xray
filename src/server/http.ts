@@ -34,6 +34,8 @@ export function defineRoutes(info: ServerInfo) {
   route('GET', '/api/reviews/:key/flows', (p) => review.listFlows(p.key))
   route('POST', '/api/reviews/:key/flows', (p, _, b) => review.flow(p.key, b.question, b.answer))
   route('POST', '/api/reviews/:key/flow-prompt', (p, _, b) => review.flowPrompt(p.key, b.question))
+  route('POST', '/api/reviews/:key/why', (p, _, b) => review.why(p.key, String(b.path ?? ''), b.answer))
+  route('POST', '/api/reviews/:key/why-prompt', (p, _, b) => review.whyPrompt(p.key, String(b.path ?? '')))
   route('POST', '/api/reviews/:key/chat-answer', (p, _, b) => review.loadChatAnswer(p.key, typeof b.text === 'string' ? { text: b.text, from: String(b.from ?? 'answer') } : undefined))
 }
 

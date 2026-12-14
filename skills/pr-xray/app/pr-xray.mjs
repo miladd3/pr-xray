@@ -8095,7 +8095,7 @@ function taskMarkdown(t) {
   const example = {
     overall: "<what the change does, 1-2 sentences>",
     boringSummary: "<one line about the boring files>",
-    files: [{ path: "<changed file path>", summary: "<max 12 words>", risky: false, reason: "" }],
+    files: [{ path: "<changed file path>", summary: "<max 12 words>", risky: false, reason: "", why: "<2-4 simple sentences>" }],
     labels: [{ file: "<file as listed>", symbol: "<symbol as listed>", word: "<one word>", sentence: "<one sentence>" }]
   };
   return `# pr-xray task: summarize and label ${t.title}
@@ -8162,13 +8162,13 @@ function validateAnswer(text, expect) {
   else {
     const bad = [];
     for (const [i, f] of raw.files.entries()) {
-      if (!f || !isStr(f.path) || !isStr(f.summary) || typeof f.risky !== "boolean" || f.reason !== void 0 && !isStr(f.reason)) {
+      if (!f || !isStr(f.path) || !isStr(f.summary) || typeof f.risky !== "boolean" || f.reason !== void 0 && !isStr(f.reason) || !isStr(f.why) || !f.why.trim()) {
         bad.push(`files[${i}]`);
         continue;
       }
-      if (expect.files.includes(f.path)) files.push({ path: f.path, summary: f.summary.trim(), risky: f.risky, reason: (f.reason ?? "").trim() });
+      if (expect.files.includes(f.path)) files.push({ path: f.path, summary: f.summary.trim(), risky: f.risky, reason: (f.reason ?? "").trim(), why: f.why.trim() });
     }
-    if (bad.length) problems.push(`${sample(bad)} must each have path (string), summary (string), risky (true or false) and reason (string)`);
+    if (bad.length) problems.push(`${sample(bad)} must each have path (string), summary (string), risky (true or false), reason (string) and why (non-empty string)`);
     const missing = expect.files.filter((p) => !files.some((f) => f.path === p));
     if (missing.length && !bad.length) problems.push(`"files" has no entry for: ${sample(missing)}`);
   }
@@ -8206,6 +8206,22 @@ ${whereCode(a.sha, a.checkout)}
 ${a.context}${earlier}
 
 Question: ${a.question}`;
+}
+function whyPrompt(a) {
+  const verb = a.status === "added" ? "created" : a.status === "deleted" ? "deleted" : "changed";
+  return `I'm reviewing a code change. Explain in simple words why ${a.path} was ${verb} by it.
+${a.forChat ? `${whereCode(a.forChat.sha, a.forChat.checkout)}
+` : ""}
+${WHY_RULES}
+Reply with only the explanation, no heading.
+
+Intent of the change (commit messages):
+${a.intent}
+
+All changed files: ${a.changedFiles.join(", ")}
+
+Diff of ${a.path}:
+${fence(a.fileDiff || "(no diff text)")}`;
 }
 function flowPrompt(a) {
   return `Trace the runtime flow through this code for a reviewer. Read the code to be sure.
@@ -8246,13 +8262,21 @@ function parseFlowAnswer(text) {
   }
   throw new AnswerError('no steps found in the answer. Paste the JSON block the chat replied with: {"steps": [{"text", "file", "symbol"}, \u2026]}');
 }
-var OVERVIEW_RULES, LABEL_RULES, FLOW_RULES, fence, AnswerError, isStr, sample;
+var WHY_RULES, OVERVIEW_RULES, LABEL_RULES, FLOW_RULES, fence, AnswerError, isStr, sample;
 var init_chat = __esm({
   "src/server/chat.ts"() {
     "use strict";
+    WHY_RULES = `- 2-4 short sentences in simple words that a non-expert can follow. No jargon; if a code name is needed, say what it is.
+- Tie it to the goal of the change (the intent): what this file does for that goal, and what would be missing or broken without it.
+- If the file seems unrelated to the intent, say so plainly.`;
     OVERVIEW_RULES = `- overall: 1-2 sentences on what this change does.
 - boringSummary: one line summarizing all files classed boring, e.g. "added 3 DTOs, updated 2 tests".
-- files: for EVERY changed file: summary (max 12 words), risky (true only if a reviewer must look: security/auth, money, data loss, public API change, behaviour change not described in the intent), reason (short, empty if not risky).`;
+- files: for EVERY changed file:
+  - summary: max 12 words.
+  - risky: true only if a reviewer must look: security/auth, money, data loss, public API change, behaviour change not described in the intent.
+  - reason: short, empty if not risky.
+  - why: why this change needed this file, i.e. why it was changed, created or deleted.
+${WHY_RULES.replace(/^/gm, "    ")}`;
     LABEL_RULES = `For each symbol give:
 - word: ONE lowercase verb or noun saying what it does (e.g. pays, validates, retries, config, dto).
 - sentence: one plain sentence (max 20 words) on what it does. No filler, no "This function".`;
@@ -8296,7 +8320,9 @@ __export(review_exports, {
   openReview: () => openReview,
   retryAi: () => retryAi,
   setFile: () => setFile,
-  settled: () => settled
+  settled: () => settled,
+  why: () => why,
+  whyPrompt: () => whyPrompt2
 });
 import { createHash } from "node:crypto";
 import { existsSync as existsSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync3, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
@@ -8430,6 +8456,7 @@ function getReview(key) {
       classSource: source,
       aiReason: aiReason ?? (ai?.risky ? ai.reason : void 0),
       summary: ai?.summary,
+      why: ai?.why || cacheGet(whyKey(key, f.path)),
       reviewed: s?.reviewed ?? false
     };
   });
@@ -8484,8 +8511,8 @@ ${OVERVIEW_RULES}`,
           boringSummary: { type: "string" },
           files: { type: "array", items: {
             type: "object",
-            required: ["path", "summary", "risky", "reason"],
-            properties: { path: { type: "string" }, summary: { type: "string" }, risky: { type: "boolean" }, reason: { type: "string" } }
+            required: ["path", "summary", "risky", "reason", "why"],
+            properties: { path: { type: "string" }, summary: { type: "string" }, risky: { type: "boolean" }, reason: { type: "string" }, why: { type: "string" } }
           } }
         }
       }
@@ -8778,6 +8805,34 @@ Question: ${input.question}`;
   }
   return publicThreadById(id);
 }
+function whyInput(st, path) {
+  const f = st.files.find((x) => x.path === path);
+  if (!f) throw Object.assign(new Error(`not a changed file: ${path}`), { status: 404 });
+  return { path, status: f.status, intent: intent(st), changedFiles: st.files.map((x) => x.path), fileDiff: fileDiff(st, path).slice(0, 3e4) };
+}
+async function why(key, path, answer) {
+  const st = state(key);
+  const input = whyInput(st, path);
+  if (typeof answer === "string") {
+    requireChat();
+    if (!answer.trim()) throw Object.assign(new Error("paste the answer first"), { status: 400 });
+    cacheSet(whyKey(key, path), answer.trim());
+    return { why: answer.trim() };
+  }
+  const known = getReview(key).files.find((f) => f.path === path)?.why;
+  if (known) return { why: known };
+  requireAi();
+  const r = await runAgent({ priority: "interactive", tier: "fast", cwd: st.ref.repo, prompt: whyPrompt(input) });
+  const text = r.text.trim();
+  if (!text) throw new Error("the AI returned an empty answer. Try again.");
+  cacheSet(whyKey(key, path), text);
+  return { why: text };
+}
+function whyPrompt2(key, path) {
+  const st = state(key);
+  requireChat();
+  return { prompt: whyPrompt({ ...whyInput(st, path), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) };
+}
 function listFlows(key) {
   state(key);
   return flows(key);
@@ -8867,7 +8922,7 @@ async function branches(repo) {
   const r = resolve2(repo);
   return { branches: await listBranches(r), default: await defaultBranch(r) };
 }
-var states, hash, MAX_DIFF, building, LABEL_SCHEMA, LABEL_RULES2, LABEL_CAP, created;
+var states, hash, MAX_DIFF, building, LABEL_SCHEMA, LABEL_RULES2, LABEL_CAP, created, whyKey;
 var init_review = __esm({
   "src/server/review.ts"() {
     "use strict";
@@ -8894,6 +8949,7 @@ var init_review = __esm({
     LABEL_RULES2 = LABEL_RULES;
     LABEL_CAP = 80;
     created = /* @__PURE__ */ new Map();
+    whyKey = (key, path) => `why:${key}:${path}`;
   }
 });
 
@@ -8928,6 +8984,8 @@ function defineRoutes(info) {
   route("GET", "/api/reviews/:key/flows", (p) => listFlows(p.key));
   route("POST", "/api/reviews/:key/flows", (p, _, b) => flow(p.key, b.question, b.answer));
   route("POST", "/api/reviews/:key/flow-prompt", (p, _, b) => flowPrompt2(p.key, b.question));
+  route("POST", "/api/reviews/:key/why", (p, _, b) => why(p.key, String(b.path ?? ""), b.answer));
+  route("POST", "/api/reviews/:key/why-prompt", (p, _, b) => whyPrompt2(p.key, String(b.path ?? "")));
   route("POST", "/api/reviews/:key/chat-answer", (p, _, b) => loadChatAnswer(p.key, typeof b.text === "string" ? { text: b.text, from: String(b.from ?? "answer") } : void 0));
 }
 async function readBody(req) {
@@ -9213,9 +9271,9 @@ async function prInfo(owner, name, n, url) {
     const j = await res.json();
     return { base: j.base.ref, head: j.head.ref, headOwner: j.head.repo?.owner?.login, title: j.title };
   }
-  const why = res.status === 404 ? "not found (private repos need gh)" : res.status === 403 || res.status === 429 ? "GitHub API rate limit reached" : `GitHub API returned ${res.status}`;
+  const why2 = res.status === 404 ? "not found (private repos need gh)" : res.status === 403 || res.status === 429 ? "GitHub API rate limit reached" : `GitHub API returned ${res.status}`;
   const ghState = gh.missing ? "gh is not installed" : "gh could not read it (logged in?)";
-  throw new UserError(`could not open ${url}: ${why}, and ${ghState}. To fix: ${GH_HINT}.`);
+  throw new UserError(`could not open ${url}: ${why2}, and ${ghState}. To fix: ${GH_HINT}.`);
 }
 async function localRepoFor(owner, name, repoOpt) {
   const slug = `${owner}/${name}`.toLowerCase();

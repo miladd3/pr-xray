@@ -35,6 +35,8 @@ export interface ChangedFile {
   ruleClass: FileClass
   aiReason?: string
   summary?: string
+  /** Why the change needed this file, in simple words (AI). */
+  why?: string
   reviewed: boolean
 }
 

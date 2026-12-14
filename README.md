@@ -57,6 +57,7 @@ AI agents now write a lot of the pull requests. Reviewing them is the slow part.
 ## What's different
 
 - **Important vs boring.** An AI check raises a file to important when it touches money, auth, data or a public API; everything else starts boring. Optional rules in a `factory.yaml` can pin paths you're sure about. Important files are shown in full and must be marked reviewed before you approve. Boring files collapse into a one-line summary.
+- **Why this file?** Every changed file has a *Why was this file changed?* button (or *created*, *deleted*, *moved*). It opens a short explanation in simple words: what this file does for the goal of the change, and what would be missing without it.
 - **Hover labels.** Every name in the code gets a one-word label (`retries`, `validates`, `pays`) and one plain sentence, plus whether this change added, changed or only used it.
 - **Ask per symbol.** Click a name and ask about it. The question goes out with that symbol's code, its callers and callees, and the diff. Answers are saved as review notes.
 - **Checked runtime flow.** Ask "what runs when checkout is submitted?" and get a numbered path through the code. Each step names a file and a symbol, and pr-xray checks that the symbol exists there and is called by an earlier step. Unchecked steps are flagged, not hidden.
