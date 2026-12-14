@@ -4,8 +4,7 @@
 
 Review a GitHub PR, a branch, or your uncommitted changes in a local page: important code in full, boring code summarized in one line, and every name explained on hover. Works with Claude Code, Codex, Cursor, Copilot and other coding agents.
 
-![pr-xray review page](docs/screenshot.png)
-<!-- TODO: replace with a GIF of hover → ask → flow on the demo repo -->
+![pr-xray: hover a name for its meaning, ask why a file changed, collapse the boring files, and trace a checked runtime flow](docs/demo.gif)
 
 ## Quick start
 
