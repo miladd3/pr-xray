@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { resolveTarget, resolveUncommitted, UserError } from './target.ts'
 import { cacheDir, logFile, NAME, serverFile } from './server/paths.ts'
-import type { ReviewRef } from './shared/types.ts'
+import type { Review, ReviewRef } from './shared/types.ts'
 
 declare const __VERSION__: string
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : '0.0.0-dev'
@@ -27,6 +27,8 @@ Usage (inside a git repo):
   ${NAME} --uncommitted        review uncommitted changes (staged, unstaged, new files) against the last commit
   ${NAME} --uncommitted <base> review the current branch plus uncommitted changes against <base>, e.g. main
   ${NAME} stop                 stop a server started with --detach
+  ${NAME} load <key> [<file>]  load the summaries and labels your AI chat wrote for a review (chat mode, see below);
+                               reads <file> if given, else the answer file the chat task names
 
 Options:
   --repo <path>      repository to use (default: current folder)
@@ -38,7 +40,9 @@ Options:
   -v, --version      print the version
   -h, --help         print this help
 
-AI: uses \`claude\` if logged in, else \`codex\` if logged in, else runs without AI.
+AI: uses \`claude\` if logged in, else \`codex\` if logged in, else your own AI chat (chat mode, e.g. GitHub
+Copilot in VS Code): pr-xray prints a task file for the chat agent to fill with summaries and labels, and the
+page's Ask and Flow give you prompts to paste into your chat. PR_XRAY_AI=claude|codex|chat|none forces one.
 Data and worktrees live in ${cacheDir}. The server listens on ${HOST} only.`
 
 const say = (msg: string) => console.log(`${NAME}: ${msg}`)
@@ -167,10 +171,51 @@ async function serve(ref: ReviewRef, opts: { port?: number; open: boolean; detac
 
   const r = await review.openReview(ref)
   const url = `${base}/review/${r.key}`
-  const ai = backend === 'none'
-    ? 'AI: off (no logged-in claude or codex CLI found). The diff and code view work; AI features show how to turn it on.'
-    : `AI: ${backend} (your own logged-in CLI)`
-  return { url, files: r.files.length, ai, base }
+  return { url, files: r.files.length, ai: aiLine(r), task: chatTaskLine(r), base }
+}
+
+function aiLine(r: Review) {
+  const b = r.ai.backend
+  if (b === 'none') return 'AI: off (PR_XRAY_AI=none). The diff and code view work.'
+  if (b === 'chat') return 'AI: your AI chat (no logged-in claude or codex CLI found). Ask and Flow in the page give you prompts to paste into it.'
+  return `AI: ${b} (your own logged-in CLI)`
+}
+
+/** Chat mode: where the chat agent's task is, while the summaries and labels are missing. */
+function chatTaskLine(r: Review) {
+  return r.ai.task ? `chat task: ${r.ai.task} (AI chat agent: read it, write the answer file it names, then run the command it gives)` : undefined
+}
+
+/** Load the chat agent's answer: into the running server, or straight into the store when none runs. */
+async function loadAnswer(key: string, file?: string) {
+  let given: { text: string; from: string } | undefined
+  if (file) {
+    const from = resolve(file)
+    try { given = { text: readFileSync(from, 'utf8'), from } } catch { throw new UserError(`can't read ${from}`) }
+  }
+  const s = await runningServer()
+  let out: { files: number; labels: number; important: number }
+  if (s) out = await api(s.url, `/api/reviews/${encodeURIComponent(key)}/chat-answer`, given ?? {})
+  else {
+    process.env.PR_XRAY_QUIET = '1'
+    const { detectBackend } = await import('./server/agent.ts')
+    const review = await import('./server/review.ts')
+    const store = await import('./server/store.ts')
+    if (!store.getRef(key)) throw new UserError(`no review with key ${key}. Start the review first, then load the answer.`)
+    if (!process.env.PR_XRAY_AI) process.env.PR_XRAY_AI = 'chat'
+    await detectBackend()
+    try {
+      await review.ensureOpen(key)
+      out = review.loadChatAnswer(key, given)
+    } catch (e) {
+      throw new UserError((e as Error).message)
+    } finally {
+      review.cleanupWorktrees()
+      store.flush()
+    }
+  }
+  say(`loaded summaries for ${out.files} file${out.files === 1 ? '' : 's'} and ${out.labels} label${out.labels === 1 ? '' : 's'}; ${out.important} file${out.important === 1 ? ' is' : 's are'} important.`)
+  say(s ? 'the open page updates by itself.' : 'no server is running; start the review again to see them.')
 }
 
 async function main() {
@@ -217,6 +262,10 @@ async function main() {
     return
   }
 
+  if (positionals[0] === 'load') {
+    if (positionals.length < 2 || positionals.length > 3) throw new UserError(`usage: ${NAME} load <review-key> [<answer-file>]`)
+    return loadAnswer(positionals[1], positionals[2])
+  }
   if (positionals[0] === 'stop' && positionals.length === 1) {
     const s = await runningServer()
     if (!s) return say('no server running.')
@@ -246,6 +295,7 @@ async function main() {
     const store = await import('./server/store.ts')
     const backend = await detectBackend()
     if (backend === 'none') say('AI: off, so the file has no summaries or labels.')
+    if (backend === 'chat') say('AI: your AI chat. The file has the summaries and labels only if your chat already wrote them (see the chat task of a live review).')
     try {
       const { bytes, review: r } = await writeStatic(ref, DIST, out, say)
       if (r.aiStatus === 'error') say(`AI summary failed: ${r.aiError}`)
@@ -263,9 +313,12 @@ async function main() {
     say(`stopping the running ${NAME} ${existing.version} server to start ${VERSION}.`)
     await stopServer(existing)
   } else if (existing && (port === undefined || port === existing.port)) {
-    const r = await api<{ key: string; files: unknown[] }>(existing.url, '/api/reviews', ref)
+    const r = await api<Review>(existing.url, '/api/reviews', ref)
     const url = `${existing.url}/review/${r.key}`
+    say(aiLine(r))
     printReady(url, r.files.length, `opened in the server already running (pid ${existing.pid}). Stop it with: ${SELF} stop`)
+    const task = chatTaskLine(r)
+    if (task) say(task)
     if (open) openBrowser(url)
     return
   }
@@ -287,6 +340,7 @@ async function main() {
     child.disconnect?.()
     say(msg.ai)
     printReady(msg.url, msg.files, `running in the background (pid ${child.pid}), only on this machine. Stop it with: ${SELF} stop`)
+    if (msg.task) say(msg.task)
     const note = sandboxNote(ref)
     if (note) say(note)
     if (open) openBrowser(msg.url)
@@ -296,6 +350,7 @@ async function main() {
   const s = await serve(ref, { port, open, detached: false })
   say(s.ai)
   printReady(s.url, s.files, 'serving only on this machine. Press Ctrl+C to stop.')
+  if (s.task) say(s.task)
   const note = sandboxNote(ref)
   if (note) say(note)
   if (open) openBrowser(s.url)

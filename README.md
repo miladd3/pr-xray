@@ -6,15 +6,16 @@
 
 You need [Node.js 20+](https://nodejs.org) and git.
 
-**Easiest: ask your agent.** Paste this into Claude Code, Codex, Cursor or any coding agent:
+**Easiest: ask your agent.** Paste this into Claude Code, Codex, Cursor, GitHub Copilot (agent mode) or any coding agent:
 
 ```text
 Install the pr-xray skill for yourself from https://github.com/miladd3/pr-xray.
 1. Check that Node.js 20 or newer and git are installed. If not, tell me what to install and stop.
 2. Clone it: git clone --depth 1 https://github.com/miladd3/pr-xray <a temp folder>
 3. Copy its skills/pr-xray folder, with everything inside it (the app/ folder too), into the folder
-   where you load your skills, e.g. ~/.claude/skills/pr-xray for Claude Code or ~/.agents/skills/pr-xray
-   for agents using the shared folder. Replace an older copy if there is one.
+   where you load your skills, e.g. ~/.claude/skills/pr-xray for Claude Code, ~/.copilot/skills/pr-xray for
+   GitHub Copilot in VS Code, or ~/.agents/skills/pr-xray for agents using the shared folder. Replace an older
+   copy if there is one.
 4. Check it runs: node <that folder>/app/pr-xray.mjs --help
 5. Do not create a factory.yaml in my repos. pr-xray works without one: the AI check decides which
    files are important. Add a rule only if I ask, or when you are sure a path is always important.
@@ -37,11 +38,11 @@ npx skills add miladd3/pr-xray
 /plugin install pr-xray@pr-xray
 ```
 
-**By hand**: copy the skill folder into your agent's skills folder (here, Claude Code's).
+**By hand**: copy the skill folder into your agent's skills folder: `~/.claude/skills/` for Claude Code, `~/.copilot/skills/` for GitHub Copilot in VS Code.
 
 ```sh
 git clone --depth 1 https://github.com/miladd3/pr-xray /tmp/pr-xray
-cp -r /tmp/pr-xray/skills/pr-xray ~/.claude/skills/
+cp -r /tmp/pr-xray/skills/pr-xray ~/.claude/skills/     # or ~/.copilot/skills/
 ```
 
 Then tell your coding agent: *"review PR https://github.com/acme/shop/pull/42"*, *"review branch feature/retry against main"*, or *"let me review what you just wrote"* (uncommitted changes). It opens the page for you.
@@ -60,6 +61,15 @@ AI agents now write a lot of the pull requests. Reviewing them is the slow part.
 - **Ask per symbol.** Click a name and ask about it. The question goes out with that symbol's code, its callers and callees, and the diff. Answers are saved as review notes.
 - **Checked runtime flow.** Ask "what runs when checkout is submitted?" and get a numbered path through the code. Each step names a file and a symbol, and pr-xray checks that the symbol exists there and is called by an earlier step. Unchecked steps are flagged, not hidden.
 
+## GitHub Copilot in VS Code (no AI CLI needed)
+
+pr-xray works from Copilot's chat sidebar in agent mode, with nothing else installed. When it finds no `claude` or `codex` CLI, it runs in **chat mode**:
+
+- **Summaries, importance and labels** come from Copilot. pr-xray prints a task file, Copilot reads the diff and writes the answer, and the open page fills in by itself.
+- **Ask and Flow** turn your question into a prompt with the code, callers and diff. Click *Get prompt*, paste it into the Copilot chat, then paste the answer back. Ask answers are saved as review notes. Flow answers are still checked step by step against the code.
+
+Install the skill into `~/.copilot/skills/pr-xray` (or the repo's `.github/skills/pr-xray`), then in agent mode ask *"review PR https://github.com/acme/shop/pull/42"*. Chat mode works with any AI chat, not only Copilot. Force it with `PR_XRAY_AI=chat`.
+
 ## Use it without an agent
 
 The skill folder carries the whole app, so it needs only Node.js, with no `npm install`. Clone the repo once, then run it inside the git repo you want to review:
@@ -73,6 +83,7 @@ node $X feature/retry                           # branch vs the default branch
 node $X                                         # current branch vs the default branch
 node $X --uncommitted                           # uncommitted changes (staged, unstaged, new files) vs the last commit
 node $X --uncommitted main                      # current branch + uncommitted changes vs main
+node $X load <key> [answer.json]                # chat mode: load the summaries your AI chat wrote
 ```
 
 `--uncommitted` reviews a snapshot of your working tree and doesn't touch your files, index or branch. Files in `.gitignore` are left out. Run it again after more edits to get a fresh page.
@@ -90,12 +101,12 @@ node $X --uncommitted main                      # current branch + uncommitted c
 - **Node.js 20** or newer
 - **git**
 - **GitHub CLI (`gh`)**, optional: needed for private PRs. Public PRs work without it.
-- **An AI CLI you're already logged in to**, optional: [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`) or [Codex](https://github.com/openai/codex) (`codex`). pr-xray uses the first one that is logged in. Without one, the page still works (diff, important/boring split, code view) and each AI feature tells you how to turn it on.
+- **An AI CLI you're already logged in to**, optional: [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`) or [Codex](https://github.com/openai/codex) (`codex`). pr-xray uses the first one that is logged in. Without one it runs in chat mode: your AI chat (e.g. GitHub Copilot) writes the summaries and answers the prompts the page gives you.
 
 ## Privacy
 
 - The page is served on `127.0.0.1` only. Nothing is uploaded to a pr-xray service; there isn't one.
-- AI requests go through the official `claude` or `codex` CLI, on your own plan, exactly as if you ran them yourself. pr-xray never reads or stores login tokens.
+- AI requests go through the official `claude` or `codex` CLI, on your own plan, exactly as if you ran them yourself. pr-xray never reads or stores login tokens. In chat mode pr-xray makes no AI requests at all: you or your chat agent move the text.
 - Its data (notes, labels cache) and the temporary git worktrees live in `~/.cache/pr-xray`. Worktrees are removed when the server stops. The only thing written into your repo is the fetched PR under `refs/pr-xray/`.
 
 ## Supported agents
@@ -121,7 +132,7 @@ Without a logged-in AI CLI, nothing is raised, so every file stays boring unless
 
 **Codex says the model isn't supported.** Set `PR_XRAY_CODEX_MODEL` to a model your plan offers, e.g. `PR_XRAY_CODEX_MODEL=gpt-5.6-terra`.
 
-**How do I force one AI backend?** `PR_XRAY_AI=claude`, `codex` or `none`.
+**How do I force one AI backend?** `PR_XRAY_AI=claude`, `codex`, `chat` or `none`.
 
 **Where's my data?** `~/.cache/pr-xray` (or `$XDG_CACHE_HOME/pr-xray`). Delete the folder to reset.
 

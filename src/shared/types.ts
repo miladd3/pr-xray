@@ -4,8 +4,11 @@ export type FileClass = 'important' | 'boring'
 export type ClassSource = 'rule' | 'default' | 'ai' | 'human'
 export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed'
 export type ChangeKind = 'added' | 'changed' | 'used'
-export type AiBackend = 'claude' | 'codex' | 'none'
-export type AiStatus = 'pending' | 'done' | 'error' | 'off'
+/** 'chat': no AI CLI. Summaries and labels come from the chat agent that started pr-xray (--prepare),
+ *  and Ask/Flow hand the user a prompt to paste into their own AI chat. */
+export type AiBackend = 'claude' | 'codex' | 'chat' | 'none'
+/** 'waiting': chat mode, until the chat agent's summaries and labels are loaded. */
+export type AiStatus = 'pending' | 'done' | 'error' | 'off' | 'waiting'
 export type Language = 'typescript' | 'javascript' | 'python' | 'rust' | 'text'
 
 export interface ReviewRef {
@@ -47,8 +50,9 @@ export interface Review {
   aiStatus: AiStatus
   aiError?: string
   labelsStatus: AiStatus
-  /** Which AI CLI answers, and how to turn AI on when it's off. */
-  ai: { backend: AiBackend; enable?: string }
+  /** Which AI answers. `enable`: why Ask/Flow can't run and how to turn AI on.
+   *  `task`: chat mode, the task file the chat agent fills to add summaries and labels, while they're missing. */
+  ai: { backend: AiBackend; enable?: string; task?: string }
   /** Set for a self-contained HTML export: Ask, Flow and decisions are disabled. */
   readOnly?: boolean
   approval?: { decision: 'approved' | 'changes_requested'; at: string }
@@ -128,4 +132,9 @@ export interface Flow {
   question: string
   steps: FlowStep[]
   at: string
+}
+
+/** A prompt for the user to paste into their own AI chat (chat mode). */
+export interface ChatPrompt {
+  prompt: string
 }

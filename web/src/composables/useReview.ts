@@ -16,11 +16,17 @@ export function useReview() {
   function poll() {
     clearTimeout(timer)
     const r = review.value
-    if (!r || (r.aiStatus !== 'pending' && r.labelsStatus !== 'pending')) return
+    if (!r) return
+    const busy = r.aiStatus === 'pending' || r.labelsStatus === 'pending'
+    // Chat mode: the chat agent may load its summaries any time; check now and then.
+    const waiting = r.aiStatus === 'waiting' || r.labelsStatus === 'waiting'
+    if (!busy && !waiting) return
     timer = setTimeout(async () => {
-      review.value = await getJson<Review>(`/reviews/${r.key}`)
+      try {
+        review.value = await getJson<Review>(`/reviews/${r.key}`)
+      } catch { /* server gone for a moment: try again */ }
       poll()
-    }, 2000)
+    }, busy ? 2000 : 4000)
   }
   onUnmounted(() => clearTimeout(timer))
 

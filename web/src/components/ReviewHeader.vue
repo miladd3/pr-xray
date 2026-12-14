@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import BaseButton from './BaseButton.vue'
+import { copyText } from '@/lib/clipboard'
 import type { Review } from '@shared/types'
 
 const props = defineProps<{ review: Review; reviewedCount: number; importantCount: number; canApprove: boolean }>()
@@ -11,10 +12,18 @@ const title = computed(() => props.review.commits.at(-1)?.subject ?? props.revie
 const aiState = computed(() => {
   const r = props.review
   if (r.aiStatus === 'off') return 'off'
+  if (r.aiStatus === 'waiting' || r.labelsStatus === 'waiting') return 'waiting'
   if (r.aiStatus === 'error' || r.labelsStatus === 'error') return 'error'
   if (r.aiStatus === 'pending' || r.labelsStatus === 'pending') return 'pending'
   return 'done'
 })
+/** Chat mode: what to tell the AI chat so it writes the summaries and labels. */
+const chatRequest = computed(() => props.review.ai.task && `Do the pr-xray task in ${props.review.ai.task}`)
+const requestCopied = ref(false)
+async function copyRequest() {
+  requestCopied.value = await copyText(chatRequest.value!)
+}
+
 const meta = computed(() => {
   const r = props.review
   const files = `${r.files.length} file${r.files.length === 1 ? '' : 's'}`
@@ -36,13 +45,19 @@ const meta = computed(() => {
         </template>
         <span v-else-if="aiState === 'pending'" class="review-header-ai">Summarizing the change…</span>
         <span v-else-if="aiState === 'off'" class="review-header-ai review-header-ai--off">{{ review.ai.enable }}</span>
+        <span v-else-if="aiState === 'waiting' && chatRequest" class="review-header-ai review-header-ai--waiting">
+          Waiting for your AI chat to write the summaries and labels. If it isn't,
+          <button class="review-header-link" type="button" @click="copyRequest">{{ requestCopied ? 'copied' : 'copy this request' }}</button>
+          into it:
+          <code class="review-header-request">{{ chatRequest }}</code>
+        </span>
         <span v-else-if="aiState === 'error'" class="review-header-ai review-header-ai--error">
           Summary failed.
           <button class="review-header-link" type="button" @click="emit('retry')">Try again</button>
         </span>
       </p>
       <button
-        v-if="review.overview || aiState === 'off'"
+        v-if="review.overview || aiState === 'off' || aiState === 'waiting'"
         class="review-header-link review-header-more"
         type="button"
         @click="expanded = !expanded"
@@ -125,6 +140,8 @@ const meta = computed(() => {
 .review-header-ai { animation: pulse 1.4s ease-in-out infinite; }
 .review-header-ai--error { color: var(--color-important); animation: none; }
 .review-header-ai--off { color: var(--color-warn); animation: none; }
+.review-header-ai--waiting { animation: none; }
+.review-header-request { font-size: var(--text-xs); color: var(--color-text); word-break: break-all; margin: 0 var(--space-1); }
 @keyframes pulse { 50% { opacity: 0.45; } }
 .review-header-link {
   padding: 0;

@@ -51,7 +51,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 // src/server/paths.ts
 import { homedir } from "node:os";
 import { join } from "node:path";
-var NAME, cacheDir, storeFile, worktreesDir, reposDir, logFile, serverFile;
+var NAME, cacheDir, storeFile, worktreesDir, reposDir, logFile, serverFile, handoffDir;
 var init_paths = __esm({
   "src/server/paths.ts"() {
     "use strict";
@@ -62,6 +62,7 @@ var init_paths = __esm({
     reposDir = join(cacheDir, "repos");
     logFile = join(cacheDir, "server.log");
     serverFile = join(cacheDir, "server.json");
+    handoffDir = join(cacheDir, "handoff");
   }
 });
 
@@ -73,6 +74,7 @@ __export(agent_exports, {
   LimitError: () => LimitError,
   aiBackend: () => aiBackend,
   detectBackend: () => detectBackend,
+  hasCli: () => hasCli,
   log: () => log,
   queueStats: () => queueStats,
   runAgent: () => runAgent
@@ -101,10 +103,10 @@ function exitCode(bin, args, timeoutMs = 15e3) {
 }
 async function detectBackend() {
   const forced = process.env.PR_XRAY_AI;
-  if (forced === "claude" || forced === "codex" || forced === "none") return backend = forced;
+  if (forced === "claude" || forced === "codex" || forced === "chat" || forced === "none") return backend = forced;
   if (await exitCode(CLAUDE_BIN, ["auth", "status"]) === 0) return backend = "claude";
   if (await exitCode(CODEX_BIN, ["login", "status"]) === 0) return backend = "codex";
-  return backend = "none";
+  return backend = "chat";
 }
 function pump() {
   while (running < MAX_PARALLEL && waiting.length) {
@@ -118,7 +120,7 @@ function queueStats() {
   return { running, waiting: waiting.length, backend };
 }
 function runAgent(call) {
-  if (backend === "none") return Promise.reject(new AiOffError(ENABLE_AI));
+  if (!hasCli()) return Promise.reject(new AiOffError(ENABLE_AI));
   return new Promise((resolve4, reject) => {
     waiting.push({
       priority: call.priority,
@@ -271,7 +273,7 @@ ${call.prompt}`;
 function log(msg) {
   if (process.env.PR_XRAY_QUIET !== "1") console.log(`[ai] ${msg}`);
 }
-var LimitError, AiOffError, ENABLE_AI, CLAUDE_BIN, CODEX_BIN, CLAUDE_MODELS, CODEX_MODEL, backend, aiBackend, MAX_PARALLEL, running, waiting, isLimit;
+var LimitError, AiOffError, ENABLE_AI, CLAUDE_BIN, CODEX_BIN, CLAUDE_MODELS, CODEX_MODEL, backend, aiBackend, hasCli, MAX_PARALLEL, running, waiting, isLimit;
 var init_agent = __esm({
   "src/server/agent.ts"() {
     "use strict";
@@ -281,13 +283,14 @@ var init_agent = __esm({
     AiOffError = class extends Error {
       status = 503;
     };
-    ENABLE_AI = "AI is off: no logged-in AI CLI was found. Install Claude Code and run `claude` once to log in, or install Codex and run `codex login`. Then run pr-xray again.";
+    ENABLE_AI = "AI is off (PR_XRAY_AI=none). Unset it to use your logged-in `claude` or `codex` CLI, or your own AI chat.";
     CLAUDE_BIN = process.env.PR_XRAY_CLAUDE_BIN ?? "claude";
     CODEX_BIN = process.env.PR_XRAY_CODEX_BIN ?? "codex";
     CLAUDE_MODELS = { fast: process.env.PR_XRAY_MODEL_FAST ?? "haiku", smart: process.env.PR_XRAY_MODEL_SMART ?? "sonnet" };
     CODEX_MODEL = process.env.PR_XRAY_CODEX_MODEL;
     backend = "none";
     aiBackend = () => backend;
+    hasCli = () => backend === "claude" || backend === "codex";
     MAX_PARALLEL = Number(process.env.PR_XRAY_MAX_PARALLEL ?? 3);
     running = 0;
     waiting = [];
@@ -8087,27 +8090,216 @@ var init_symbols = __esm({
   }
 });
 
+// src/server/chat.ts
+function taskMarkdown(t) {
+  const example = {
+    overall: "<what the change does, 1-2 sentences>",
+    boringSummary: "<one line about the boring files>",
+    files: [{ path: "<changed file path>", summary: "<max 12 words>", risky: false, reason: "" }],
+    labels: [{ file: "<file as listed>", symbol: "<symbol as listed>", word: "<one word>", sentence: "<one sentence>" }]
+  };
+  return `# pr-xray task: summarize and label ${t.title}
+
+pr-xray shows a review page for this change. Nothing on this machine can run AI for it, so you (the AI chat agent) write
+the summaries and labels. Read everything below, then write ONE JSON file to:
+
+    ${t.answerFile}
+
+Then run this command, so the page loads your answer (the page updates by itself):
+
+    ${t.rerun}
+
+If that command prints \`pr-xray: error:\`, fix the JSON file as it says and run the command again.
+If you can't write to that path (e.g. your editor limits you to the workspace), write the JSON anywhere you can and
+add its path to the command: \`... load <key> <your-file>\`. Delete that file afterwards if it's inside the repo.
+
+## What to write
+
+A JSON object, nothing else in the file:
+
+${fence(JSON.stringify(example, null, 2))}
+
+${OVERVIEW_RULES}
+- labels: one entry for EVERY symbol listed under "Symbols to label", with file and symbol exactly as listed.
+${LABEL_RULES.replace(/^For each symbol give:\n/, "")}
+
+Be short and concrete, plain words. Judge from the code and the diff below; you may also read the repository.
+Don't edit any file except the answer file.
+
+## Intent (commit messages)
+
+${t.intent}
+
+## Changed files (${t.files.length})
+
+${t.files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, rule: ${f.ruleClass})`).join("\n")}
+
+## Symbols to label (${t.symbols.length})
+
+${t.symbols.length ? t.symbols.map((s) => `### ${s.file} :: ${s.name} (${s.kind}, ${s.change}, lines ${s.startLine}-${s.endLine})
+${fence(s.code)}`).join("\n\n") : '(none: write "labels": [])'}
+${t.moreSymbols ? `
+${t.moreSymbols} more changed symbols stay unlabeled; don't label them.
+` : ""}
+## Diff${t.diffCut ? " (cut short: read the changed files for the rest)" : ""}
+
+${fence(t.diff)}
+`;
+}
+function validateAnswer(text, expect) {
+  let raw;
+  try {
+    raw = JSON.parse(text.replace(/^﻿/, "").trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  } catch (e) {
+    throw new AnswerError(`it is not valid JSON (${e.message})`);
+  }
+  const problems = [];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new AnswerError("it must be one JSON object with overall, boringSummary, files and labels");
+  if (!isStr(raw.overall) || !raw.overall.trim()) problems.push('"overall" must be a non-empty string');
+  if (!isStr(raw.boringSummary)) problems.push('"boringSummary" must be a string');
+  const files = [];
+  if (!Array.isArray(raw.files)) problems.push('"files" must be an array');
+  else {
+    const bad = [];
+    for (const [i, f] of raw.files.entries()) {
+      if (!f || !isStr(f.path) || !isStr(f.summary) || typeof f.risky !== "boolean" || f.reason !== void 0 && !isStr(f.reason)) {
+        bad.push(`files[${i}]`);
+        continue;
+      }
+      if (expect.files.includes(f.path)) files.push({ path: f.path, summary: f.summary.trim(), risky: f.risky, reason: (f.reason ?? "").trim() });
+    }
+    if (bad.length) problems.push(`${sample(bad)} must each have path (string), summary (string), risky (true or false) and reason (string)`);
+    const missing = expect.files.filter((p) => !files.some((f) => f.path === p));
+    if (missing.length && !bad.length) problems.push(`"files" has no entry for: ${sample(missing)}`);
+  }
+  const labels = [];
+  if (!Array.isArray(raw.labels)) problems.push('"labels" must be an array');
+  else {
+    const bad = [];
+    for (const [i, l] of raw.labels.entries()) {
+      if (!l || !isStr(l.file) || !isStr(l.symbol) || !isStr(l.word) || !isStr(l.sentence) || !l.word.trim()) {
+        bad.push(`labels[${i}]`);
+        continue;
+      }
+      const word = l.word.trim().split(/\s+/)[0].toLowerCase();
+      labels.push({ file: l.file.replace(/^\.?\//, ""), symbol: l.symbol.trim(), word, sentence: l.sentence.trim() });
+    }
+    if (bad.length) problems.push(`${sample(bad)} must each have file, symbol, word and sentence (all strings)`);
+    const missing = expect.symbols.filter((s) => !labels.some((l) => l.file === s.file && l.symbol === s.name));
+    if (missing.length && !bad.length) problems.push(`"labels" has no entry for: ${sample(missing.map((s) => `${s.file} :: ${s.name}`))}`);
+  }
+  if (problems.length) throw new AnswerError(problems.join("; "));
+  return { overview: { overall: raw.overall.trim(), boringSummary: raw.boringSummary.trim(), files }, labels };
+}
+function whereCode(sha, checkout) {
+  return `The code is the version in the change being reviewed (commit ${sha.slice(0, 12)}); the files open in your editor may be a different version.${checkout ? ` The whole repository at that commit is checked out read-only at ${checkout} if you need to read more.` : ""} Don't edit any file.`;
+}
+function askPrompt(a) {
+  const earlier = a.earlier.length ? `
+
+Earlier in this conversation about \`${a.symbol}\`:
+${a.earlier.map((m) => `${m.role === "user" ? "Q" : "A"}: ${m.text}`).join("\n\n")}` : "";
+  return `I'm reviewing a code change and have a question about \`${a.symbol}\` in ${a.file}.
+Answer briefly and concretely: plain words, short paragraphs or bullets, cite file:line.
+${whereCode(a.sha, a.checkout)}
+
+${a.context}${earlier}
+
+Question: ${a.question}`;
+}
+function flowPrompt(a) {
+  return `Trace the runtime flow through this code for a reviewer. Read the code to be sure.
+${whereCode(a.sha, a.checkout)}
+
+Question: ${a.question}
+
+${FLOW_RULES}
+
+Reply with only one JSON code block in this shape, nothing else:
+
+\`\`\`json
+{"steps": [{"text": "Checkout form posts the cart", "file": "src/checkout.ts", "symbol": "submitOrder"}]}
+\`\`\`
+
+Intent of the change:
+${a.intent}
+
+Changed files: ${a.changedFiles.join(", ")}`;
+}
+function parseFlowAnswer(text) {
+  const candidates = [];
+  for (const m of text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)) candidates.push(m[1]);
+  const obj = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+  const arr = text.slice(text.indexOf("["), text.lastIndexOf("]") + 1);
+  candidates.push(text, obj, arr);
+  for (const c of candidates) {
+    let v;
+    try {
+      v = JSON.parse(c.trim());
+    } catch {
+      continue;
+    }
+    const steps = Array.isArray(v) ? v : v?.steps;
+    if (!Array.isArray(steps)) continue;
+    const ok = steps.filter((s) => s && isStr(s.file) && isStr(s.symbol)).map((s) => ({ text: isStr(s.text) ? s.text : "", file: s.file, symbol: s.symbol }));
+    if (ok.length) return ok.slice(0, 20);
+  }
+  throw new AnswerError('no steps found in the answer. Paste the JSON block the chat replied with: {"steps": [{"text", "file", "symbol"}, \u2026]}');
+}
+var OVERVIEW_RULES, LABEL_RULES, FLOW_RULES, fence, AnswerError, isStr, sample;
+var init_chat = __esm({
+  "src/server/chat.ts"() {
+    "use strict";
+    OVERVIEW_RULES = `- overall: 1-2 sentences on what this change does.
+- boringSummary: one line summarizing all files classed boring, e.g. "added 3 DTOs, updated 2 tests".
+- files: for EVERY changed file: summary (max 12 words), risky (true only if a reviewer must look: security/auth, money, data loss, public API change, behaviour change not described in the intent), reason (short, empty if not risky).`;
+    LABEL_RULES = `For each symbol give:
+- word: ONE lowercase verb or noun saying what it does (e.g. pays, validates, retries, config, dto).
+- sentence: one plain sentence (max 20 words) on what it does. No filler, no "This function".`;
+    FLOW_RULES = `Answer as a short numbered path through the code (max 10 steps), in the order things run.
+Rules:
+- Every step cites file (repo-relative path) and symbol (the function/method/class name exactly as defined, no parentheses).
+- Each step must be called by an earlier step's symbol, or be a return to an earlier step.
+- text: one plain line, max 15 words, say what happens. No filler.
+- Prefer the code as changed by this change.`;
+    fence = (code) => {
+      const ticks = code.match(/`{3,}/g)?.reduce((m, t) => Math.max(m, t.length + 1), 3) ?? 3;
+      return `${"`".repeat(ticks)}
+${code}
+${"`".repeat(ticks)}`;
+    };
+    AnswerError = class extends Error {
+      status = 400;
+    };
+    isStr = (v) => typeof v === "string";
+    sample = (xs) => xs.length > 8 ? `${xs.slice(0, 8).join(", ")} and ${xs.length - 8} more` : xs.join(", ");
+  }
+});
+
 // src/server/review.ts
 var review_exports = {};
 __export(review_exports, {
   ask: () => ask,
+  askPrompt: () => askPrompt2,
   branches: () => branches,
   cleanupWorktrees: () => cleanupWorktrees,
   decide: () => decide,
   ensureOpen: () => ensureOpen,
   fileView: () => fileView,
   flow: () => flow,
+  flowPrompt: () => flowPrompt2,
   getReview: () => getReview,
   hover: () => hover,
   listFlows: () => listFlows,
   listThreads: () => listThreads,
+  loadChatAnswer: () => loadChatAnswer,
   openReview: () => openReview,
   retryAi: () => retryAi,
   setFile: () => setFile,
   settled: () => settled
 });
 import { createHash } from "node:crypto";
-import { existsSync as existsSync2, mkdirSync as mkdirSync4, rmSync as rmSync3 } from "node:fs";
+import { existsSync as existsSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync3, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join4, resolve as resolve2 } from "node:path";
 import { execFileSync } from "node:child_process";
 async function openReview(ref) {
@@ -8125,6 +8317,7 @@ async function openReview(ref) {
     if (!p) building.set(key, p = build(key, full, baseSha, headSha).finally(() => building.delete(key)));
     states.set(key, await p);
   }
+  if (aiBackend() === "chat") writeChatTask(state(key));
   return getReview(key);
 }
 async function ensureOpen(key) {
@@ -8174,7 +8367,7 @@ async function build(key, ref, baseSha, headSha) {
       changed.set(n.path, symbolChanges(n.path, content, baseContent, addedLines, removed).filter((s) => s.change !== "used"));
     }
   }
-  const off = aiBackend() === "none";
+  const initial = hasCli() ? "pending" : aiBackend() === "chat" ? "waiting" : "off";
   const st = {
     key,
     ref,
@@ -8186,11 +8379,12 @@ async function build(key, ref, baseSha, headSha) {
     index,
     diff,
     changed,
-    aiStatus: off ? "off" : "pending",
-    labelsStatus: off ? "off" : "pending",
+    aiStatus: initial,
+    labelsStatus: initial,
     settled: Promise.resolve()
   };
-  if (!off) st.settled = Promise.all([runOverview(st), runLabels(st)]);
+  if (hasCli()) st.settled = Promise.all([runOverview(st), runLabels(st)]);
+  if (initial === "waiting" && labelTodo(st).length === 0) st.labelsStatus = "done";
   return st;
 }
 function symbolChanges(file, content, baseContent, added, removed) {
@@ -8251,7 +8445,11 @@ function getReview(key) {
     aiError: st.aiError,
     labelsStatus: st.labelsStatus,
     approval: lastApproval(key),
-    ai: { backend: aiBackend(), enable: aiBackend() === "none" ? ENABLE_AI : void 0 }
+    ai: {
+      backend: aiBackend(),
+      enable: aiBackend() === "none" ? ENABLE_AI : void 0,
+      task: aiBackend() === "chat" && (!ov || st.labelsStatus !== "done") ? chatFiles(key).task : void 0
+    }
   };
 }
 function intent(st) {
@@ -8277,9 +8475,7 @@ Diff:
 ${st.diff.slice(0, MAX_DIFF)}
 
 Return:
-- overall: 1-2 sentences on what this change does.
-- boringSummary: one line summarizing all files classed boring, e.g. "added 3 DTOs, updated 2 tests".
-- files: for EVERY changed file: summary (max 12 words), risky (true only if a reviewer must look: security/auth, money, data loss, public API change, behaviour change not described in the intent), reason (short, empty if not risky).`,
+${OVERVIEW_RULES}`,
       schema: {
         type: "object",
         required: ["overall", "boringSummary", "files"],
@@ -8306,11 +8502,79 @@ function labelKey(st, d) {
   const body = sliceLines(st.index.files.get(d.file) ?? "", d.startLine, d.endLine);
   return `label:${d.file}:${d.name}:${hash(body)}`;
 }
+function labelTodo(st) {
+  return [...st.changed.values()].flat().filter((s) => !cacheGet(labelKey(st, s)));
+}
+function chatFiles(key) {
+  const dir = join4(handoffDir, key);
+  return { dir, task: join4(dir, "task.md"), answer: join4(dir, "answer.json") };
+}
+function loadCommand(key) {
+  return `node ${JSON.stringify(process.argv[1] ?? "pr-xray.mjs")} load ${key}`;
+}
+function writeChatTask(st) {
+  const todo = labelTodo(st);
+  if (cacheGet(`overview:${st.key}`) && todo.length === 0) return;
+  const f = chatFiles(st.key);
+  const symbols = todo.slice(0, LABEL_CAP).map((s) => ({
+    file: s.file,
+    name: s.name,
+    kind: s.kind,
+    change: s.change,
+    startLine: s.startLine,
+    endLine: s.endLine,
+    code: sliceLines(st.index.files.get(s.file) ?? "", s.startLine, Math.min(s.endLine, s.startLine + 60))
+  }));
+  mkdirSync4(f.dir, { recursive: true });
+  writeFileSync3(f.task, taskMarkdown({
+    title: `${st.ref.headLabel ?? st.ref.head} against ${st.ref.baseLabel ?? st.ref.base} in ${st.ref.repo}`,
+    answerFile: f.answer,
+    rerun: loadCommand(st.key),
+    intent: intent(st),
+    files: st.files,
+    symbols,
+    moreSymbols: Math.max(0, todo.length - LABEL_CAP),
+    diff: st.diff.slice(0, MAX_DIFF),
+    diffCut: st.diff.length > MAX_DIFF
+  }));
+}
+function loadChatAnswer(key, given) {
+  if (!states.has(key)) throw Object.assign(new Error(`no review with key ${key}. Start the review first, then load the answer.`), { status: 404 });
+  const st = state(key);
+  const f = chatFiles(key);
+  let text;
+  if (given) text = given.text;
+  else try {
+    text = readFileSync3(f.answer, "utf8");
+  } catch {
+    throw Object.assign(new Error(`no answer file yet. Write it to ${f.answer} as ${f.task} says.`), { status: 400 });
+  }
+  const from = given?.from ?? f.answer;
+  const symbols = labelTodo(st).slice(0, LABEL_CAP);
+  let answer;
+  try {
+    answer = validateAnswer(text, { files: st.files.map((x) => x.path), symbols });
+  } catch (e) {
+    throw Object.assign(new Error(`${from}: ${e.message}. Fix the file and run the command again.`), { status: 400 });
+  }
+  cacheSet(`overview:${key}`, answer.overview);
+  let labels = 0;
+  for (const l of answer.labels) {
+    const s = [...st.changed.values()].flat().find((t) => t.file === l.file && t.name === l.symbol);
+    if (!s) continue;
+    cacheSet(labelKey(st, s), { ...l, change: s.change, source: "pass" });
+    labels++;
+  }
+  st.aiStatus = "done";
+  st.labelsStatus = "done";
+  const r = getReview(key);
+  return { files: answer.overview.files.length, labels, important: r.files.filter((x) => x.class === "important").length };
+}
 async function runLabels(st) {
-  const todo = [...st.changed.values()].flat().filter((s) => !cacheGet(labelKey(st, s)));
+  const todo = labelTodo(st);
   if (todo.length === 0) return void (st.labelsStatus = "done");
   try {
-    const code = todo.slice(0, 80).map((s) => `### ${s.file} :: ${s.name} (${s.kind}, ${s.change})
+    const code = todo.slice(0, LABEL_CAP).map((s) => `### ${s.file} :: ${s.name} (${s.kind}, ${s.change})
 ${sliceLines(st.index.files.get(s.file) ?? "", s.startLine, Math.min(s.endLine, s.startLine + 60))}`).join("\n\n");
     const { data: data2 } = await runAgent({
       priority: "background",
@@ -8322,7 +8586,7 @@ ${sliceLines(st.index.files.get(s.file) ?? "", s.startLine, Math.min(s.endLine, 
 Intent:
 ${intent(st)}
 
-${LABEL_RULES}
+${LABEL_RULES2}
 
 Symbols:
 
@@ -8371,13 +8635,13 @@ async function hover(key, file, name, generate) {
   const change = changeOf(st, d);
   const lk = labelKey(st, d);
   let label = cacheGet(lk);
-  if (!label && generate && aiBackend() !== "none") {
+  if (!label && generate && hasCli()) {
     const { data: data2 } = await runAgent({
       priority: "interactive",
       tier: "fast",
       cwd: st.ref.repo,
       schema: LABEL_SCHEMA,
-      prompt: `${LABEL_RULES}
+      prompt: `${LABEL_RULES2}
 
 Label this one symbol (${d.kind} ${d.name} in ${d.file}):
 
@@ -8415,7 +8679,17 @@ function cleanupWorktrees() {
   created.clear();
 }
 function requireAi() {
-  if (aiBackend() === "none") throw new AiOffError(ENABLE_AI);
+  if (!hasCli()) throw new AiOffError(ENABLE_AI);
+}
+function requireChat() {
+  if (aiBackend() !== "chat") throw Object.assign(new Error("prompts to paste are only for chat mode (no AI CLI)"), { status: 400 });
+}
+function checkoutFor(st) {
+  try {
+    return worktree(st);
+  } catch {
+    return void 0;
+  }
 }
 function fileDiff(st, path) {
   const parts = st.diff.split(/^(?=diff --git )/m);
@@ -8426,25 +8700,15 @@ function listThreads(key) {
   state(key);
   return threads(key);
 }
-async function ask(key, input) {
-  const st = state(key);
-  requireAi();
-  const id = input.threadId ?? createThread(key, input.file, input.symbol);
-  const t = thread(id);
-  const messages = [...t.messages, { role: "user", text: input.question, at: (/* @__PURE__ */ new Date()).toISOString() }];
-  saveThread(id, messages);
-  let prompt = input.question;
-  if (!t.sessionId) {
-    const d = st.index.find(input.symbol, input.file);
-    const body = d ? st.index.body(d) : "(symbol not found by code intel)";
-    const callers = d ? st.index.callers(d.name).map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join("\n") : "";
-    const callees = d ? st.index.callees(d).map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join("\n") : "";
-    prompt = `I'm reviewing a code change and have a question about \`${input.symbol}\` in ${input.file}.
-
-Intent of the change (commit messages):
+function askContext(st, file, symbol) {
+  const d = st.index.find(symbol, file);
+  const body = d ? st.index.body(d) : "(symbol not found by code intel)";
+  const callers = d ? st.index.callers(d.name).map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join("\n") : "";
+  const callees = d ? st.index.callees(d).map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join("\n") : "";
+  return `Intent of the change (commit messages):
 ${intent(st)}
 
-Code of ${input.symbol}${d ? ` (${d.file}:${d.startLine}-${d.endLine})` : ""}:
+Code of ${symbol}${d ? ` (${d.file}:${d.startLine}-${d.endLine})` : ""}:
 \`\`\`
 ${body.slice(0, 12e3)}
 \`\`\`
@@ -8456,7 +8720,42 @@ Callees:
 ${callees || "(none found)"}
 
 Diff of this file:
-${fileDiff(st, input.file).slice(0, 2e4) || "(file unchanged)"}
+${fileDiff(st, file).slice(0, 2e4) || "(file unchanged)"}`;
+}
+function askPrompt2(key, input) {
+  const st = state(key);
+  requireChat();
+  const t = input.threadId ? thread(input.threadId) : void 0;
+  return { prompt: askPrompt({
+    symbol: input.symbol,
+    file: input.file,
+    sha: st.headSha,
+    checkout: checkoutFor(st),
+    context: askContext(st, input.file, input.symbol),
+    earlier: t?.messages ?? [],
+    question: input.question
+  }) };
+}
+async function ask(key, input) {
+  const st = state(key);
+  if (typeof input.answer === "string") {
+    requireChat();
+    if (!input.answer.trim()) throw Object.assign(new Error("paste the answer first"), { status: 400 });
+    const id2 = input.threadId ?? createThread(key, input.file, input.symbol);
+    const at = (/* @__PURE__ */ new Date()).toISOString();
+    saveThread(id2, [...thread(id2).messages, { role: "user", text: input.question, at }, { role: "assistant", text: input.answer.trim(), at }]);
+    return publicThreadById(id2);
+  }
+  requireAi();
+  const id = input.threadId ?? createThread(key, input.file, input.symbol);
+  const t = thread(id);
+  const messages = [...t.messages, { role: "user", text: input.question, at: (/* @__PURE__ */ new Date()).toISOString() }];
+  saveThread(id, messages);
+  let prompt = input.question;
+  if (!t.sessionId) {
+    prompt = `I'm reviewing a code change and have a question about \`${input.symbol}\` in ${input.file}.
+
+${askContext(st, input.file, input.symbol)}
 
 Question: ${input.question}`;
   }
@@ -8483,8 +8782,17 @@ function listFlows(key) {
   state(key);
   return flows(key);
 }
-async function flow(key, question) {
+function flowPrompt2(key, question) {
   const st = state(key);
+  requireChat();
+  return { prompt: flowPrompt({ question, sha: st.headSha, checkout: checkoutFor(st), intent: intent(st), changedFiles: st.files.map((f) => f.path) }) };
+}
+async function flow(key, question, answer) {
+  const st = state(key);
+  if (typeof answer === "string") {
+    requireChat();
+    return checkFlow(st, question, parseFlowAnswer(answer));
+  }
   requireAi();
   const { data: data2 } = await runAgent({
     priority: "interactive",
@@ -8503,21 +8811,19 @@ async function flow(key, question) {
     },
     prompt: `Question: ${question}
 
-Answer as a short numbered path through the code (max 10 steps), in the order things run.
-Rules:
-- Every step cites file (repo-relative path) and symbol (the function/method/class name exactly as defined, no parentheses).
-- Each step must be called by an earlier step's symbol, or be a return to an earlier step.
-- text: one plain line, max 15 words, say what happens. No filler.
-- Prefer the code as changed by this change.
+${FLOW_RULES}
 
 Intent of the change:
 ${intent(st)}
 
 Changed files: ${st.files.map((f) => f.path).join(", ")}`
   });
+  return checkFlow(st, question, data2.steps);
+}
+function checkFlow(st, question, answer) {
   const steps = [];
   const path = [];
-  for (const [i, s] of data2.steps.entries()) {
+  for (const [i, s] of answer.entries()) {
     const name = s.symbol.replace(/\(.*$/, "").split(/\.|::/).pop().trim();
     const file = s.file.replace(/^\.?\//, "");
     const here = st.index.byName.get(name)?.find((d) => d.file === file);
@@ -8530,7 +8836,7 @@ Changed files: ${st.files.map((f) => f.path).join(", ")}`
     steps.push({ n: i + 1, text: s.text, file, symbol: name, exists, reachable, verified: exists && reachable, line: here?.startLine, note });
     if (here) path.push(here);
   }
-  return saveFlow(key, question, steps);
+  return saveFlow(st.key, question, steps);
 }
 function setFile(key, path, patch) {
   state(key);
@@ -8561,7 +8867,7 @@ async function branches(repo) {
   const r = resolve2(repo);
   return { branches: await listBranches(r), default: await defaultBranch(r) };
 }
-var states, hash, MAX_DIFF, building, LABEL_SCHEMA, LABEL_RULES, created;
+var states, hash, MAX_DIFF, building, LABEL_SCHEMA, LABEL_RULES2, LABEL_CAP, created;
 var init_review = __esm({
   "src/server/review.ts"() {
     "use strict";
@@ -8571,6 +8877,7 @@ var init_review = __esm({
     init_symbols();
     init_agent();
     init_paths();
+    init_chat();
     states = /* @__PURE__ */ new Map();
     hash = (s) => createHash("sha256").update(s).digest("hex").slice(0, 16);
     MAX_DIFF = 15e4;
@@ -8584,9 +8891,8 @@ var init_review = __esm({
         properties: { file: { type: "string" }, symbol: { type: "string" }, word: { type: "string" }, sentence: { type: "string" } }
       } } }
     };
-    LABEL_RULES = `For each symbol give:
-- word: ONE lowercase verb or noun saying what it does (e.g. pays, validates, retries, config, dto).
-- sentence: one plain sentence (max 20 words) on what it does. No filler, no "This function".`;
+    LABEL_RULES2 = LABEL_RULES;
+    LABEL_CAP = 80;
     created = /* @__PURE__ */ new Map();
   }
 });
@@ -8618,8 +8924,11 @@ function defineRoutes(info) {
   route("POST", "/api/reviews/:key/retry", (p) => retryAi(p.key));
   route("GET", "/api/reviews/:key/threads", (p) => listThreads(p.key));
   route("POST", "/api/reviews/:key/ask", (p, _, b) => ask(p.key, b));
+  route("POST", "/api/reviews/:key/ask-prompt", (p, _, b) => askPrompt2(p.key, b));
   route("GET", "/api/reviews/:key/flows", (p) => listFlows(p.key));
-  route("POST", "/api/reviews/:key/flows", (p, _, b) => flow(p.key, b.question));
+  route("POST", "/api/reviews/:key/flows", (p, _, b) => flow(p.key, b.question, b.answer));
+  route("POST", "/api/reviews/:key/flow-prompt", (p, _, b) => flowPrompt2(p.key, b.question));
+  route("POST", "/api/reviews/:key/chat-answer", (p, _, b) => loadChatAnswer(p.key, typeof b.text === "string" ? { text: b.text, from: String(b.from ?? "answer") } : void 0));
 }
 async function readBody(req) {
   let s = "";
@@ -8702,21 +9011,21 @@ var static_exports = {};
 __export(static_exports, {
   writeStatic: () => writeStatic
 });
-import { readFileSync as readFileSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { readFileSync as readFileSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join6 } from "node:path";
 function inlineUi(dist) {
-  let html = readFileSync3(join6(dist, "index.html"), "utf8");
+  let html = readFileSync4(join6(dist, "index.html"), "utf8");
   const asset = (p) => join6(dist, p.replace(/^\//, ""));
   html = html.replace(/<link rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/g, (_, href) => {
-    const css = readFileSync3(asset(href), "utf8").replace(/url\((\/assets\/[^)]+)\)/g, (_m, u) => {
+    const css = readFileSync4(asset(href), "utf8").replace(/url\((\/assets\/[^)]+)\)/g, (_m, u) => {
       const ext = u.split(".").pop();
-      return `url(data:${MIME2[ext] ?? "application/octet-stream"};base64,${readFileSync3(asset(u)).toString("base64")})`;
+      return `url(data:${MIME2[ext] ?? "application/octet-stream"};base64,${readFileSync4(asset(u)).toString("base64")})`;
     });
     return `<style>${css}</style>`;
   });
   html = html.replace(/<link rel="modulepreload"[^>]*>/g, "");
   html = html.replace(/<script type="module" crossorigin src="([^"]+)"><\/script>/g, (_, src) => {
-    const js = readFileSync3(asset(src), "utf8").replace(/<\/script/gi, "<\\/script");
+    const js = readFileSync4(asset(src), "utf8").replace(/<\/script/gi, "<\\/script");
     return `<script type="module">${js}</script>`;
   });
   return html;
@@ -8741,7 +9050,7 @@ async function writeStatic(ref, dist, out, progress) {
   const payload = JSON.stringify({ key: k, responses }).replace(/</g, "\\u003c");
   const html = inlineUi(dist).replace("<head>", `<head>
 <script>window.__PR_XRAY_STATIC__=${payload}</script>`);
-  writeFileSync3(out, html);
+  writeFileSync4(out, html);
   return { review: r, bytes: Buffer.byteLength(html) };
 }
 var MIME2;
@@ -8755,7 +9064,7 @@ var init_static = __esm({
 
 // src/cli.ts
 import { spawn as spawn3 } from "node:child_process";
-import { existsSync as existsSync4, mkdirSync as mkdirSync5, openSync, readFileSync as readFileSync4, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync4, mkdirSync as mkdirSync5, openSync, readFileSync as readFileSync5, rmSync as rmSync4, writeFileSync as writeFileSync5 } from "node:fs";
 import { dirname as dirname2, join as join7, resolve as resolve3 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -8963,6 +9272,8 @@ Usage (inside a git repo):
   ${NAME} --uncommitted        review uncommitted changes (staged, unstaged, new files) against the last commit
   ${NAME} --uncommitted <base> review the current branch plus uncommitted changes against <base>, e.g. main
   ${NAME} stop                 stop a server started with --detach
+  ${NAME} load <key> [<file>]  load the summaries and labels your AI chat wrote for a review (chat mode, see below);
+                               reads <file> if given, else the answer file the chat task names
 
 Options:
   --repo <path>      repository to use (default: current folder)
@@ -8974,12 +9285,14 @@ Options:
   -v, --version      print the version
   -h, --help         print this help
 
-AI: uses \`claude\` if logged in, else \`codex\` if logged in, else runs without AI.
+AI: uses \`claude\` if logged in, else \`codex\` if logged in, else your own AI chat (chat mode, e.g. GitHub
+Copilot in VS Code): pr-xray prints a task file for the chat agent to fill with summaries and labels, and the
+page's Ask and Flow give you prompts to paste into your chat. PR_XRAY_AI=claude|codex|chat|none forces one.
 Data and worktrees live in ${cacheDir}. The server listens on ${HOST} only.`;
 var say = (msg) => console.log(`${NAME}: ${msg}`);
 function readServerFile() {
   try {
-    return JSON.parse(readFileSync4(serverFile, "utf8"));
+    return JSON.parse(readFileSync5(serverFile, "utf8"));
   } catch {
     return void 0;
   }
@@ -9088,11 +9401,53 @@ async function serve(ref, opts) {
   if (!bound) throw new UserError(opts.port ? `port ${opts.port} is in use. Pick another with --port.` : `no free port from ${first} to ${first + 19}.`);
   const base = `http://${HOST}:${bound.port}`;
   mkdirSync5(cacheDir, { recursive: true });
-  writeFileSync4(serverFile, JSON.stringify({ pid: process.pid, port: bound.port, url: base, version: VERSION }));
+  writeFileSync5(serverFile, JSON.stringify({ pid: process.pid, port: bound.port, url: base, version: VERSION }));
   const r = await review.openReview(ref);
   const url = `${base}/review/${r.key}`;
-  const ai = backend2 === "none" ? "AI: off (no logged-in claude or codex CLI found). The diff and code view work; AI features show how to turn it on." : `AI: ${backend2} (your own logged-in CLI)`;
-  return { url, files: r.files.length, ai, base };
+  return { url, files: r.files.length, ai: aiLine(r), task: chatTaskLine(r), base };
+}
+function aiLine(r) {
+  const b = r.ai.backend;
+  if (b === "none") return "AI: off (PR_XRAY_AI=none). The diff and code view work.";
+  if (b === "chat") return "AI: your AI chat (no logged-in claude or codex CLI found). Ask and Flow in the page give you prompts to paste into it.";
+  return `AI: ${b} (your own logged-in CLI)`;
+}
+function chatTaskLine(r) {
+  return r.ai.task ? `chat task: ${r.ai.task} (AI chat agent: read it, write the answer file it names, then run the command it gives)` : void 0;
+}
+async function loadAnswer(key, file) {
+  let given;
+  if (file) {
+    const from = resolve3(file);
+    try {
+      given = { text: readFileSync5(from, "utf8"), from };
+    } catch {
+      throw new UserError(`can't read ${from}`);
+    }
+  }
+  const s = await runningServer();
+  let out;
+  if (s) out = await api(s.url, `/api/reviews/${encodeURIComponent(key)}/chat-answer`, given ?? {});
+  else {
+    process.env.PR_XRAY_QUIET = "1";
+    const { detectBackend: detectBackend2 } = await Promise.resolve().then(() => (init_agent(), agent_exports));
+    const review = await Promise.resolve().then(() => (init_review(), review_exports));
+    const store = await Promise.resolve().then(() => (init_store(), store_exports));
+    if (!store.getRef(key)) throw new UserError(`no review with key ${key}. Start the review first, then load the answer.`);
+    if (!process.env.PR_XRAY_AI) process.env.PR_XRAY_AI = "chat";
+    await detectBackend2();
+    try {
+      await review.ensureOpen(key);
+      out = review.loadChatAnswer(key, given);
+    } catch (e) {
+      throw new UserError(e.message);
+    } finally {
+      review.cleanupWorktrees();
+      store.flush();
+    }
+  }
+  say(`loaded summaries for ${out.files} file${out.files === 1 ? "" : "s"} and ${out.labels} label${out.labels === 1 ? "" : "s"}; ${out.important} file${out.important === 1 ? " is" : "s are"} important.`);
+  say(s ? "the open page updates by itself." : "no server is running; start the review again to see them.");
 }
 async function main() {
   const major = Number(process.versions.node.split(".")[0]);
@@ -9135,6 +9490,10 @@ async function main() {
     process.disconnect?.();
     return;
   }
+  if (positionals[0] === "load") {
+    if (positionals.length < 2 || positionals.length > 3) throw new UserError(`usage: ${NAME} load <review-key> [<answer-file>]`);
+    return loadAnswer(positionals[1], positionals[2]);
+  }
   if (positionals[0] === "stop" && positionals.length === 1) {
     const s2 = await runningServer();
     if (!s2) return say("no server running.");
@@ -9161,6 +9520,7 @@ async function main() {
     const store = await Promise.resolve().then(() => (init_store(), store_exports));
     const backend2 = await detectBackend2();
     if (backend2 === "none") say("AI: off, so the file has no summaries or labels.");
+    if (backend2 === "chat") say("AI: your AI chat. The file has the summaries and labels only if your chat already wrote them (see the chat task of a live review).");
     try {
       const { bytes, review: r } = await writeStatic2(ref, DIST, out, say);
       if (r.aiStatus === "error") say(`AI summary failed: ${r.aiError}`);
@@ -9178,7 +9538,10 @@ async function main() {
   } else if (existing && (port === void 0 || port === existing.port)) {
     const r = await api(existing.url, "/api/reviews", ref);
     const url = `${existing.url}/review/${r.key}`;
+    say(aiLine(r));
     printReady(url, r.files.length, `opened in the server already running (pid ${existing.pid}). Stop it with: ${SELF} stop`);
+    const task = chatTaskLine(r);
+    if (task) say(task);
     if (open) openBrowser(url);
     return;
   }
@@ -9199,6 +9562,7 @@ async function main() {
     child.disconnect?.();
     say(msg.ai);
     printReady(msg.url, msg.files, `running in the background (pid ${child.pid}), only on this machine. Stop it with: ${SELF} stop`);
+    if (msg.task) say(msg.task);
     const note2 = sandboxNote(ref);
     if (note2) say(note2);
     if (open) openBrowser(msg.url);
@@ -9207,6 +9571,7 @@ async function main() {
   const s = await serve(ref, { port, open, detached: false });
   say(s.ai);
   printReady(s.url, s.files, "serving only on this machine. Press Ctrl+C to stop.");
+  if (s.task) say(s.task);
   const note = sandboxNote(ref);
   if (note) say(note);
   if (open) openBrowser(s.url);

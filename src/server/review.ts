@@ -1,16 +1,18 @@
 // M1 review: diff → classify → AI overview + labels → hover / ask / flow.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import * as git from './git.ts'
 import * as db from './store.ts'
 import { classify, parseConfig, type ImportanceConfig } from './classify.ts'
 import { extractDefs, languageOf, sliceLines, mentions, SymbolIndex, type Def } from './symbols.ts'
-import { runAgent, aiBackend, AiOffError, ENABLE_AI } from './agent.ts'
-import { worktreesDir } from './paths.ts'
+import { runAgent, aiBackend, hasCli, AiOffError, ENABLE_AI } from './agent.ts'
+import { handoffDir, worktreesDir } from './paths.ts'
+import * as chat from './chat.ts'
+import type { Overview } from './chat.ts'
 import type {
-  AskThread, ChangeKind, ChangedFile, FileView, Flow, FlowStep, HoverInfo, Review, ReviewRef, SymbolInfo, SymbolLabel,
+  AskThread, ChatPrompt, ChangeKind, ChangedFile, FileView, Flow, FlowStep, HoverInfo, Review, ReviewRef, SymbolInfo, SymbolLabel,
 } from '../shared/types.ts'
 
 interface State {
@@ -32,12 +34,6 @@ interface State {
   settled: Promise<unknown>
 }
 
-interface Overview {
-  overall: string
-  boringSummary: string
-  files: { path: string; summary: string; risky: boolean; reason: string }[]
-}
-
 const states = new Map<string, State>()
 const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16)
 const MAX_DIFF = 150_000
@@ -57,6 +53,7 @@ export async function openReview(ref: ReviewRef): Promise<Review> {
     if (!p) building.set(key, (p = build(key, full, baseSha, headSha).finally(() => building.delete(key))))
     states.set(key, await p)
   }
+  if (aiBackend() === 'chat') writeChatTask(state(key))
   return getReview(key)
 }
 
@@ -107,10 +104,12 @@ async function build(key: string, ref: ReviewRef, baseSha: string, headSha: stri
       changed.set(n.path, symbolChanges(n.path, content, baseContent, addedLines, removed).filter((s) => s.change !== 'used'))
     }
   }
-  const off = aiBackend() === 'none'
+  // Chat mode: 'waiting' until the chat agent's answer is loaded (see loadChatAnswer).
+  const initial = hasCli() ? 'pending' : aiBackend() === 'chat' ? 'waiting' : 'off'
   const st: State = { key, ref, baseSha, headSha, commits, files, cfg, index, diff, changed,
-    aiStatus: off ? 'off' : 'pending', labelsStatus: off ? 'off' : 'pending', settled: Promise.resolve() }
-  if (!off) st.settled = Promise.all([runOverview(st), runLabels(st)])
+    aiStatus: initial, labelsStatus: initial, settled: Promise.resolve() }
+  if (hasCli()) st.settled = Promise.all([runOverview(st), runLabels(st)])
+  if (initial === 'waiting' && labelTodo(st).length === 0) st.labelsStatus = 'done'
   return st
 }
 
@@ -161,7 +160,11 @@ export function getReview(key: string): Review {
     overview: ov ? { overall: ov.overall, boringSummary: ov.boringSummary } : undefined,
     aiStatus: ov ? 'done' : st.aiStatus, aiError: st.aiError, labelsStatus: st.labelsStatus,
     approval: db.lastApproval(key),
-    ai: { backend: aiBackend(), enable: aiBackend() === 'none' ? ENABLE_AI : undefined },
+    ai: {
+      backend: aiBackend(),
+      enable: aiBackend() === 'none' ? ENABLE_AI : undefined,
+      task: aiBackend() === 'chat' && (!ov || st.labelsStatus !== 'done') ? chatFiles(key).task : undefined,
+    },
   }
 }
 
@@ -188,9 +191,7 @@ Diff:
 ${st.diff.slice(0, MAX_DIFF)}
 
 Return:
-- overall: 1-2 sentences on what this change does.
-- boringSummary: one line summarizing all files classed boring, e.g. "added 3 DTOs, updated 2 tests".
-- files: for EVERY changed file: summary (max 12 words), risky (true only if a reviewer must look: security/auth, money, data loss, public API change, behaviour change not described in the intent), reason (short, empty if not risky).`,
+${chat.OVERVIEW_RULES}`,
       schema: {
         type: 'object', required: ['overall', 'boringSummary', 'files'],
         properties: {
@@ -219,16 +220,82 @@ const LABEL_SCHEMA = {
   properties: { labels: { type: 'array', items: { type: 'object', required: ['file', 'symbol', 'word', 'sentence'],
     properties: { file: { type: 'string' }, symbol: { type: 'string' }, word: { type: 'string' }, sentence: { type: 'string' } } } } },
 }
-const LABEL_RULES = `For each symbol give:
-- word: ONE lowercase verb or noun saying what it does (e.g. pays, validates, retries, config, dto).
-- sentence: one plain sentence (max 20 words) on what it does. No filler, no "This function".`
+const LABEL_RULES = chat.LABEL_RULES
+/** Most symbols one labels pass (or one chat task) covers. */
+const LABEL_CAP = 80
+
+/** Changed symbols that have no label yet. */
+function labelTodo(st: State) {
+  return [...st.changed.values()].flat().filter((s) => !db.cacheGet(labelKey(st, s)))
+}
+
+function chatFiles(key: string) {
+  const dir = join(handoffDir, key)
+  return { dir, task: join(dir, 'task.md'), answer: join(dir, 'answer.json') }
+}
+
+/** The command that loads the chat agent's answer: this same build of pr-xray. */
+function loadCommand(key: string) {
+  return `node ${JSON.stringify(process.argv[1] ?? 'pr-xray.mjs')} load ${key}`
+}
+
+/** Chat mode: write the task for the chat agent (summaries, importance, labels), unless it's all done. */
+function writeChatTask(st: State) {
+  const todo = labelTodo(st)
+  if (db.cacheGet(`overview:${st.key}`) && todo.length === 0) return
+  const f = chatFiles(st.key)
+  const symbols = todo.slice(0, LABEL_CAP).map((s) => ({
+    file: s.file, name: s.name, kind: s.kind, change: s.change, startLine: s.startLine, endLine: s.endLine,
+    code: sliceLines(st.index.files.get(s.file) ?? '', s.startLine, Math.min(s.endLine, s.startLine + 60)),
+  }))
+  mkdirSync(f.dir, { recursive: true })
+  writeFileSync(f.task, chat.taskMarkdown({
+    title: `${st.ref.headLabel ?? st.ref.head} against ${st.ref.baseLabel ?? st.ref.base} in ${st.ref.repo}`,
+    answerFile: f.answer, rerun: loadCommand(st.key), intent: intent(st), files: st.files, symbols,
+    moreSymbols: Math.max(0, todo.length - LABEL_CAP), diff: st.diff.slice(0, MAX_DIFF), diffCut: st.diff.length > MAX_DIFF,
+  }))
+}
+
+/** Chat mode: load the chat agent's answer file into the review. Throws (status 400) with what to fix. */
+export function loadChatAnswer(key: string, given?: { text: string; from: string }): { files: number; labels: number; important: number } {
+  if (!states.has(key)) throw Object.assign(new Error(`no review with key ${key}. Start the review first, then load the answer.`), { status: 404 })
+  const st = state(key)
+  const f = chatFiles(key)
+  let text: string
+  if (given) text = given.text
+  else try {
+    text = readFileSync(f.answer, 'utf8')
+  } catch {
+    throw Object.assign(new Error(`no answer file yet. Write it to ${f.answer} as ${f.task} says.`), { status: 400 })
+  }
+  const from = given?.from ?? f.answer
+  const symbols = labelTodo(st).slice(0, LABEL_CAP)
+  let answer: ReturnType<typeof chat.validateAnswer>
+  try {
+    answer = chat.validateAnswer(text, { files: st.files.map((x) => x.path), symbols })
+  } catch (e) {
+    throw Object.assign(new Error(`${from}: ${(e as Error).message}. Fix the file and run the command again.`), { status: 400 })
+  }
+  db.cacheSet(`overview:${key}`, answer.overview)
+  let labels = 0
+  for (const l of answer.labels) {
+    const s = [...st.changed.values()].flat().find((t) => t.file === l.file && t.name === l.symbol)
+    if (!s) continue
+    db.cacheSet(labelKey(st, s), { ...l, change: s.change, source: 'pass' } satisfies SymbolLabel)
+    labels++
+  }
+  st.aiStatus = 'done'
+  st.labelsStatus = 'done'
+  const r = getReview(key)
+  return { files: answer.overview.files.length, labels, important: r.files.filter((x) => x.class === 'important').length }
+}
 
 /** Separate pass over the diff that labels every added/changed symbol (SPEC §6.3 MVP note). */
 async function runLabels(st: State) {
-  const todo = [...st.changed.values()].flat().filter((s) => !db.cacheGet(labelKey(st, s)))
+  const todo = labelTodo(st)
   if (todo.length === 0) return void (st.labelsStatus = 'done')
   try {
-    const code = todo.slice(0, 80).map((s) =>
+    const code = todo.slice(0, LABEL_CAP).map((s) =>
       `### ${s.file} :: ${s.name} (${s.kind}, ${s.change})\n${sliceLines(st.index.files.get(s.file) ?? '', s.startLine, Math.min(s.endLine, s.startLine + 60))}`).join('\n\n')
     const { data } = await runAgent<{ labels: { file: string; symbol: string; word: string; sentence: string }[] }>({
       priority: 'background', tier: 'fast', cwd: st.ref.repo, schema: LABEL_SCHEMA,
@@ -279,7 +346,7 @@ export async function hover(key: string, file: string, name: string, generate: b
   const change = changeOf(st, d)
   const lk = labelKey(st, d)
   let label = db.cacheGet<SymbolLabel>(lk)
-  if (!label && generate && aiBackend() !== 'none') {
+  if (!label && generate && hasCli()) {
     const { data } = await runAgent<{ labels: { word: string; sentence: string }[] }>({
       priority: 'interactive', tier: 'fast', cwd: st.ref.repo, schema: LABEL_SCHEMA,
       prompt: `${LABEL_RULES}\n\nLabel this one symbol (${d.kind} ${d.name} in ${d.file}):\n\n${st.index.body(d).slice(0, 8000)}`,
@@ -321,7 +388,16 @@ export function cleanupWorktrees() {
 }
 
 function requireAi() {
-  if (aiBackend() === 'none') throw new AiOffError(ENABLE_AI)
+  if (!hasCli()) throw new AiOffError(ENABLE_AI)
+}
+
+function requireChat() {
+  if (aiBackend() !== 'chat') throw Object.assign(new Error('prompts to paste are only for chat mode (no AI CLI)'), { status: 400 })
+}
+
+/** The full checkout of the change for a chat to read, when one can be made. */
+function checkoutFor(st: State): string | undefined {
+  try { return worktree(st) } catch { return undefined }
 }
 
 function fileDiff(st: State, path: string): string {
@@ -334,26 +410,15 @@ export function listThreads(key: string): AskThread[] {
   return db.threads(key)
 }
 
-export async function ask(key: string, input: { threadId?: number; file: string; symbol: string; question: string }): Promise<AskThread> {
-  const st = state(key)
-  requireAi()
-  const id = input.threadId ?? db.createThread(key, input.file, input.symbol)
-  const t = db.thread(id)!
-  const messages = [...t.messages, { role: 'user' as const, text: input.question, at: new Date().toISOString() }]
-  db.saveThread(id, messages)
-
-  let prompt = input.question
-  if (!t.sessionId) {
-    const d = st.index.find(input.symbol, input.file)
-    const body = d ? st.index.body(d) : '(symbol not found by code intel)'
-    const callers = d ? st.index.callers(d.name).map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join('\n') : ''
-    const callees = d ? st.index.callees(d).map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join('\n') : ''
-    prompt = `I'm reviewing a code change and have a question about \`${input.symbol}\` in ${input.file}.
-
-Intent of the change (commit messages):
+function askContext(st: State, file: string, symbol: string): string {
+  const d = st.index.find(symbol, file)
+  const body = d ? st.index.body(d) : '(symbol not found by code intel)'
+  const callers = d ? st.index.callers(d.name).map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join('\n') : ''
+  const callees = d ? st.index.callees(d).map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join('\n') : ''
+  return `Intent of the change (commit messages):
 ${intent(st)}
 
-Code of ${input.symbol}${d ? ` (${d.file}:${d.startLine}-${d.endLine})` : ''}:
+Code of ${symbol}${d ? ` (${d.file}:${d.startLine}-${d.endLine})` : ''}:
 \`\`\`
 ${body.slice(0, 12000)}
 \`\`\`
@@ -365,7 +430,42 @@ Callees:
 ${callees || '(none found)'}
 
 Diff of this file:
-${fileDiff(st, input.file).slice(0, 20000) || '(file unchanged)'}
+${fileDiff(st, file).slice(0, 20000) || '(file unchanged)'}`
+}
+
+/** Chat mode: the prompt to paste into the user's own AI chat for a question about a symbol. */
+export function askPrompt(key: string, input: { threadId?: number; file: string; symbol: string; question: string }): ChatPrompt {
+  const st = state(key)
+  requireChat()
+  const t = input.threadId ? db.thread(input.threadId) : undefined
+  return { prompt: chat.askPrompt({
+    symbol: input.symbol, file: input.file, sha: st.headSha, checkout: checkoutFor(st),
+    context: askContext(st, input.file, input.symbol), earlier: t?.messages ?? [], question: input.question,
+  }) }
+}
+
+export async function ask(key: string, input: { threadId?: number; file: string; symbol: string; question: string; answer?: string }): Promise<AskThread> {
+  const st = state(key)
+  // Chat mode: the user pasted the answer their own AI chat gave; keep the pair as a note.
+  if (typeof input.answer === 'string') {
+    requireChat()
+    if (!input.answer.trim()) throw Object.assign(new Error('paste the answer first'), { status: 400 })
+    const id = input.threadId ?? db.createThread(key, input.file, input.symbol)
+    const at = new Date().toISOString()
+    db.saveThread(id, [...db.thread(id)!.messages, { role: 'user', text: input.question, at }, { role: 'assistant', text: input.answer.trim(), at }])
+    return db.publicThreadById(id)
+  }
+  requireAi()
+  const id = input.threadId ?? db.createThread(key, input.file, input.symbol)
+  const t = db.thread(id)!
+  const messages = [...t.messages, { role: 'user' as const, text: input.question, at: new Date().toISOString() }]
+  db.saveThread(id, messages)
+
+  let prompt = input.question
+  if (!t.sessionId) {
+    prompt = `I'm reviewing a code change and have a question about \`${input.symbol}\` in ${input.file}.
+
+${askContext(st, input.file, input.symbol)}
 
 Question: ${input.question}`
   }
@@ -390,8 +490,19 @@ export function listFlows(key: string): Flow[] {
   return db.flows(key)
 }
 
-export async function flow(key: string, question: string): Promise<Flow> {
+/** Chat mode: the prompt to paste into the user's own AI chat to trace a flow. */
+export function flowPrompt(key: string, question: string): ChatPrompt {
   const st = state(key)
+  requireChat()
+  return { prompt: chat.flowPrompt({ question, sha: st.headSha, checkout: checkoutFor(st), intent: intent(st), changedFiles: st.files.map((f) => f.path) }) }
+}
+
+export async function flow(key: string, question: string, answer?: string): Promise<Flow> {
+  const st = state(key)
+  if (typeof answer === 'string') {
+    requireChat()
+    return checkFlow(st, question, chat.parseFlowAnswer(answer))
+  }
   requireAi()
   const { data } = await runAgent<{ steps: { text: string; file: string; symbol: string }[] }>({
     priority: 'interactive', tier: 'smart', cwd: worktree(st), readFiles: true,
@@ -403,21 +514,21 @@ export async function flow(key: string, question: string): Promise<Flow> {
     },
     prompt: `Question: ${question}
 
-Answer as a short numbered path through the code (max 10 steps), in the order things run.
-Rules:
-- Every step cites file (repo-relative path) and symbol (the function/method/class name exactly as defined, no parentheses).
-- Each step must be called by an earlier step's symbol, or be a return to an earlier step.
-- text: one plain line, max 15 words, say what happens. No filler.
-- Prefer the code as changed by this change.
+${chat.FLOW_RULES}
 
 Intent of the change:
 ${intent(st)}
 
 Changed files: ${st.files.map((f) => f.path).join(', ')}`,
   })
+  return checkFlow(st, question, data.steps)
+}
+
+/** Check each step against the code: the symbol exists in that file, and an earlier step calls it. */
+function checkFlow(st: State, question: string, answer: { text: string; file: string; symbol: string }[]): Flow {
   const steps: FlowStep[] = []
   const path: Def[] = [] // earlier steps that exist in the code: what a later step may be called by
-  for (const [i, s] of data.steps.entries()) {
+  for (const [i, s] of answer.entries()) {
     const name = s.symbol.replace(/\(.*$/, '').split(/\.|::/).pop()!.trim()
     const file = s.file.replace(/^\.?\//, '')
     const here = st.index.byName.get(name)?.find((d) => d.file === file)
@@ -432,7 +543,7 @@ Changed files: ${st.files.map((f) => f.path).join(', ')}`,
     // One unreachable step shouldn't make every later step look unreachable: it still exists, so it can call later ones.
     if (here) path.push(here)
   }
-  return db.saveFlow(key, question, steps)
+  return db.saveFlow(st.key, question, steps)
 }
 
 export function setFile(key: string, path: string, patch: { override?: 'important' | 'boring' | null; reviewed?: boolean }) {

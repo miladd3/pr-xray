@@ -30,8 +30,15 @@ const selected = computed(() => review.value?.files.find((f) => f.path === selec
 const readOnly = computed(() => !!review.value?.readOnly)
 /** Why Ask/Flow can't run here (no AI CLI logged in, or a saved copy), or null when they can. */
 const aiBlocked = computed(() => (readOnly.value ? READ_ONLY_MESSAGE : review.value?.ai.enable ?? null))
-const noLabelReason = computed(() =>
-  review.value?.ai.enable ?? (readOnly.value ? 'No label for this name in the saved copy.' : undefined))
+/** No AI CLI: Ask and Flow hand the user a prompt for their own AI chat. */
+const chatMode = computed(() => !readOnly.value && review.value?.ai.backend === 'chat')
+const noLabelReason = computed(() => {
+  const r = review.value
+  if (r?.ai.enable) return r.ai.enable
+  if (readOnly.value) return 'No label for this name in the saved copy.'
+  if (chatMode.value) return r?.labelsStatus === 'waiting' ? 'Labels appear once your AI chat has written them.' : 'No label for this name.'
+  return undefined
+})
 let pendingLine: number | null = null
 
 // The name being asked about stays highlighted in the code it came from.
@@ -162,8 +169,12 @@ function toggleClass() {
             :tracing="flows.tracing.value"
             :error="flows.error.value"
             :disabled-reason="aiBlocked"
-            @trace="flows.trace"
+            :chat-mode="chatMode"
+            :handoff="flows.handoff.value"
+            @trace="(q) => (chatMode ? flows.prepare(q) : flows.trace(q))"
             @goto="gotoStep"
+            @save-answer="flows.saveAnswer"
+            @cancel-handoff="flows.cancelHandoff"
           />
         </aside>
 
@@ -201,7 +212,12 @@ function toggleClass() {
           :focus-request="ask.focusRequest.value"
           :label="activeLabel"
           :disabled-reason="aiBlocked"
-          @send="ask.send"
+          :chat-mode="chatMode"
+          :handoff="ask.handoff.value"
+          :handoff-error="ask.handoffError.value"
+          @send="(q) => (chatMode ? ask.prepare(q) : ask.send(q))"
+          @save-answer="ask.saveAnswer"
+          @cancel-handoff="ask.cancelHandoff"
           @focus="ask.focus"
           @close="notesOpen ? closeAsk() : dismissSheet()"
           @dismiss="dismissSheet"

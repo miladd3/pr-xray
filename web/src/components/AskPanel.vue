@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import BaseButton from './BaseButton.vue'
+import ChatHandoff from './ChatHandoff.vue'
 import { renderMarkdown } from '@/lib/markdown'
 import type { AskThread } from '@shared/types'
 
@@ -16,8 +17,16 @@ const props = defineProps<{
   label?: { word: string; sentence: string } | null
   /** Shown instead of the question form when Ask can't run (AI off, or a saved copy). */
   disabledReason?: string | null
+  /** Chat mode: questions become prompts for the user's own AI chat. */
+  chatMode?: boolean
+  /** Chat mode: the prompt for the question being asked, until its answer is pasted. */
+  handoff?: { question: string; prompt: string } | null
+  handoffError?: string | null
 }>()
-const emit = defineEmits<{ send: [question: string]; focus: [file: string, symbol: string]; close: []; dismiss: [] }>()
+const emit = defineEmits<{
+  send: [question: string]; focus: [file: string, symbol: string]; close: []; dismiss: []
+  saveAnswer: [answer: string]; cancelHandoff: []
+}>()
 
 const SUGGESTIONS = ['What does this do, in plain words?', 'Why did this change?', 'What could break?']
 const draft = ref('')
@@ -85,14 +94,30 @@ watch(() => [props.thread?.messages.length, props.pendingQuestion], async () => 
             v-if="pendingQuestion && !thread?.messages.some((m) => m.text === pendingQuestion)"
             class="ask-panel-question"
           >{{ pendingQuestion }}</p>
-          <p v-if="sending" class="ask-panel-thinking">Reading the code…</p>
+          <template v-if="handoff">
+            <p class="ask-panel-question">{{ handoff.question }}</p>
+            <ChatHandoff
+              :key="handoff.prompt"
+              :prompt="handoff.prompt"
+              answer-hint="answer"
+              :saving="sending"
+              :error="handoffError ?? null"
+              @save="emit('saveAnswer', $event)"
+              @cancel="emit('cancelHandoff')"
+            />
+          </template>
+          <p v-else-if="sending" class="ask-panel-thinking">{{ chatMode ? 'Writing the prompt…' : 'Reading the code…' }}</p>
+          <p v-if="handoffError && !handoff" class="ask-panel-disabled">{{ handoffError }}</p>
           <p v-if="disabledReason" class="ask-panel-disabled">{{ disabledReason }}</p>
-          <div v-else-if="!thread && !sending" class="ask-panel-suggestions">
+          <p v-else-if="chatMode && !thread && !handoff && !sending" class="ask-panel-chat-hint">
+            Your question becomes a prompt with this name's code, callers and diff. Paste it into your AI chat, then paste the answer back here.
+          </p>
+          <div v-if="!disabledReason && !thread && !sending && !handoff" class="ask-panel-suggestions">
             <button v-for="s in SUGGESTIONS" :key="s" class="ask-panel-suggestion" type="button" @click="submit(s)">{{ s }}</button>
           </div>
         </div>
 
-        <form v-if="!disabledReason" class="ask-panel-form" @submit.prevent="submit()">
+        <form v-if="!disabledReason && !handoff" class="ask-panel-form" @submit.prevent="submit()">
           <textarea
             ref="input"
             v-model="draft"
@@ -104,7 +129,7 @@ watch(() => [props.thread?.messages.length, props.pendingQuestion], async () => 
             @keydown.enter.exact.prevent="submit()"
             @keydown.esc="emit('close')"
           />
-          <BaseButton type="submit" variant="primary" :disabled="sending || !draft.trim()">Ask</BaseButton>
+          <BaseButton type="submit" variant="primary" :disabled="sending || !draft.trim()">{{ chatMode ? 'Get prompt' : 'Ask' }}</BaseButton>
         </form>
       </div>
 
@@ -228,6 +253,7 @@ watch(() => [props.thread?.messages.length, props.pendingQuestion], async () => 
   background: var(--color-warn-soft);
   font-size: var(--text-sm);
 }
+.ask-panel-chat-hint { margin: 0; font-size: var(--text-sm); color: var(--color-text-muted); }
 .ask-panel-suggestions { display: flex; flex-direction: column; gap: var(--space-2); }
 .ask-panel-suggestion {
   padding: var(--space-2) var(--space-3);

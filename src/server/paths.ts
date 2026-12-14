@@ -11,3 +11,5 @@ export const worktreesDir = join(cacheDir, 'worktrees')
 export const reposDir = join(cacheDir, 'repos')
 export const logFile = join(cacheDir, 'server.log')
 export const serverFile = join(cacheDir, 'server.json')
+/** Chat mode: the task for the chat agent and its answer, per review. */
+export const handoffDir = join(cacheDir, 'handoff')

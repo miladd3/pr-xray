@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import BaseButton from './BaseButton.vue'
+import ChatHandoff from './ChatHandoff.vue'
 import type { Flow, FlowStep } from '@shared/types'
 
 const props = defineProps<{
@@ -9,8 +10,11 @@ const props = defineProps<{
   error: string | null
   /** Shown instead of the question form when tracing can't run (AI off, or a saved copy). */
   disabledReason?: string | null
+  /** Chat mode: a question becomes a prompt for the user's own AI chat, and its pasted steps are checked. */
+  chatMode?: boolean
+  handoff?: { question: string; prompt: string } | null
 }>()
-const emit = defineEmits<{ trace: [question: string]; goto: [step: FlowStep] }>()
+const emit = defineEmits<{ trace: [question: string]; goto: [step: FlowStep]; saveAnswer: [answer: string]; cancelHandoff: [] }>()
 
 const question = ref('')
 const openId = ref<number | null>(null)
@@ -32,6 +36,18 @@ function submit() {
       Ask what runs when something happens. You get the path through the code, with each step checked against it.
     </p>
     <p v-if="disabledReason" class="flow-panel-disabled">{{ disabledReason }}</p>
+    <div v-else-if="handoff" class="flow-panel-handoff">
+      <p class="flow-panel-question">“{{ handoff.question }}”</p>
+      <ChatHandoff
+        :key="handoff.prompt"
+        :prompt="handoff.prompt"
+        answer-hint="reply (the JSON steps)"
+        :saving="tracing"
+        :error="error"
+        @save="emit('saveAnswer', $event)"
+        @cancel="emit('cancelHandoff')"
+      />
+    </div>
     <form v-else class="flow-panel-form" @submit.prevent="submit">
       <input
         v-model="question"
@@ -40,12 +56,12 @@ function submit() {
         aria-label="Question about how the code runs"
       />
       <BaseButton type="submit" variant="primary" :disabled="tracing || !question.trim()">
-        {{ tracing ? 'Tracing…' : 'Trace' }}
+        {{ chatMode ? (tracing ? 'Writing…' : 'Get prompt') : tracing ? 'Tracing…' : 'Trace' }}
       </BaseButton>
     </form>
-    <p v-if="error" class="flow-panel-error">{{ error }}</p>
+    <p v-if="error && !handoff" class="flow-panel-error">{{ error }}</p>
 
-    <div v-if="shown" class="flow-panel-flow">
+    <div v-if="shown && !handoff" class="flow-panel-flow">
       <p class="flow-panel-question">“{{ shown.question }}”</p>
       <ol class="flow-panel-steps">
         <li
@@ -85,6 +101,7 @@ function submit() {
 .flow-panel { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-3); }
 .flow-panel-hint { margin: 0; font-size: var(--text-sm); color: var(--color-text-muted); }
 .flow-panel-form { display: flex; gap: var(--space-2); }
+.flow-panel-handoff { display: flex; flex-direction: column; gap: var(--space-2); }
 .flow-panel-input {
   flex: 1;
   min-width: 0;

@@ -30,8 +30,11 @@ export function defineRoutes(info: ServerInfo) {
   route('POST', '/api/reviews/:key/retry', (p) => review.retryAi(p.key))
   route('GET', '/api/reviews/:key/threads', (p) => review.listThreads(p.key))
   route('POST', '/api/reviews/:key/ask', (p, _, b) => review.ask(p.key, b))
+  route('POST', '/api/reviews/:key/ask-prompt', (p, _, b) => review.askPrompt(p.key, b))
   route('GET', '/api/reviews/:key/flows', (p) => review.listFlows(p.key))
-  route('POST', '/api/reviews/:key/flows', (p, _, b) => review.flow(p.key, b.question))
+  route('POST', '/api/reviews/:key/flows', (p, _, b) => review.flow(p.key, b.question, b.answer))
+  route('POST', '/api/reviews/:key/flow-prompt', (p, _, b) => review.flowPrompt(p.key, b.question))
+  route('POST', '/api/reviews/:key/chat-answer', (p, _, b) => review.loadChatAnswer(p.key, typeof b.text === 'string' ? { text: b.text, from: String(b.from ?? 'answer') } : undefined))
 }
 
 async function readBody(req: IncomingMessage): Promise<any> {

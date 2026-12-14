@@ -37,8 +37,7 @@ export class AiOffError extends Error {
 }
 
 export const ENABLE_AI =
-  'AI is off: no logged-in AI CLI was found. Install Claude Code and run `claude` once to log in, ' +
-  'or install Codex and run `codex login`. Then run pr-xray again.'
+  'AI is off (PR_XRAY_AI=none). Unset it to use your logged-in `claude` or `codex` CLI, or your own AI chat.'
 
 const CLAUDE_BIN = process.env.PR_XRAY_CLAUDE_BIN ?? 'claude'
 const CODEX_BIN = process.env.PR_XRAY_CODEX_BIN ?? 'codex'
@@ -64,14 +63,18 @@ function exitCode(bin: string, args: string[], timeoutMs = 15000): Promise<numbe
   })
 }
 
-/** Pick the backend: PR_XRAY_AI if set, else claude (if logged in), else codex (if logged in), else none. */
+/** Pick the backend: PR_XRAY_AI if set, else claude (if logged in), else codex (if logged in),
+ *  else chat (the user's own AI chat fills in summaries and answers pasted prompts). */
 export async function detectBackend(): Promise<AiBackend> {
   const forced = process.env.PR_XRAY_AI
-  if (forced === 'claude' || forced === 'codex' || forced === 'none') return (backend = forced)
+  if (forced === 'claude' || forced === 'codex' || forced === 'chat' || forced === 'none') return (backend = forced)
   if ((await exitCode(CLAUDE_BIN, ['auth', 'status'])) === 0) return (backend = 'claude')
   if ((await exitCode(CODEX_BIN, ['login', 'status'])) === 0) return (backend = 'codex')
-  return (backend = 'none')
+  return (backend = 'chat')
 }
+
+/** True when pr-xray runs an AI CLI itself. */
+export const hasCli = () => backend === 'claude' || backend === 'codex'
 
 const MAX_PARALLEL = Number(process.env.PR_XRAY_MAX_PARALLEL ?? 3)
 let running = 0
@@ -91,7 +94,7 @@ export function queueStats() {
 }
 
 export function runAgent<T = unknown>(call: AgentCall): Promise<AgentResult<T>> {
-  if (backend === 'none') return Promise.reject(new AiOffError(ENABLE_AI))
+  if (!hasCli()) return Promise.reject(new AiOffError(ENABLE_AI))
   return new Promise((resolve, reject) => {
     waiting.push({
       priority: call.priority,

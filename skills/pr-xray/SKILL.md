@@ -30,14 +30,28 @@ pr-xray opens a local review page for a set of changes. The user reads the page 
 
    With `--detach`, it starts the server in the background and returns once the page is ready. Add `--repo <path>` when the repo isn't the current folder. A PR link also works outside any repo, because pr-xray keeps a clone in its cache.
 
-3. You're done when the output has a line starting with `http://127.0.0.1:`. Give the user that exact URL and tell them:
-   - It runs only on their machine and nothing is uploaded. AI help uses their own logged-in `claude` or `codex` CLI.
+3. The page is ready when the output has a line starting with `http://127.0.0.1:`. Give the user that exact URL and tell them:
+   - It runs only on their machine. pr-xray uploads nothing itself. AI help comes from their own logged-in `claude` or `codex` CLI, or, without one, from their AI chat (you).
    - They can hover a name for its label, click it to ask about it, and use the Flow tab to trace what runs.
    - To stop it later, they run the command printed after `Stop it with:`.
+
+   If the output also has a line starting with `pr-xray: chat task:`, you aren't done yet: do step 4.
 
    If the output also has a line ending in `run this yourself in a terminal: <command>`, your environment may stop the server when your command ends. Give the user that command too, so they can start the page themselves if the link doesn't open.
 
    For uncommitted changes, the page shows them as they were when you ran the command. After more edits, run the command again to get a fresh page.
+
+4. **Chat mode** (only when the output has `pr-xray: chat task: <path>`). No AI CLI is installed, for example when you are GitHub Copilot in VS Code, so you write the page's summaries and labels yourself:
+
+   1. Give the user the URL first and say the summaries and labels appear on the page in a minute.
+   2. Read the task file at `<path>`. If your file tools can't open files outside the workspace, read it with `cat <path>` in the terminal.
+   3. Do what it says: write one JSON file with an overview, a summary and risk flag for every changed file, and a label for every listed symbol. Write it to the answer path the task names. If you can't write there, write it anywhere you're allowed to.
+   4. Run the `load` command the task gives. If you wrote the answer somewhere else, add that file's path at the end. If the command prints `pr-xray: error:`, fix the JSON as it says and run it again. If the answer file is inside the repo, delete it once loading succeeds.
+   5. When it prints `loaded summaries for …`, tell the user the page has updated by itself and how many files are now marked important.
+
+   Don't skip this step and don't make up content you didn't check: the user decides what to review in detail based on it.
+
+   In chat mode, Ask and Flow in the page give the user a prompt to paste into their AI chat, which is often you. When a pasted message starts with "I'm reviewing a code change" or "Trace the runtime flow", answer exactly in the format it asks for: short and concrete for questions, only the JSON block for flows. Don't edit any file to answer it.
 
 ## factory.yaml: leave it out unless you're sure
 
@@ -64,5 +78,6 @@ pr-xray prints one line starting with `pr-xray: error:`. Pass it on to the user 
 | `no uncommitted changes` | Nothing is uncommitted. Review a branch or PR instead. |
 | `install GitHub CLI` | Private PR: install `gh` (https://cli.github.com) and run `gh auth login`. |
 | `needs Node.js 20` | Install Node.js 20 or newer. |
+| `no review with key` (from `load`) | The server was stopped. Start the review again with the same arguments, then run `load` again. |
 
-If the output says `AI: off`, the page still works: the diff, the important/boring split and the code view. Every file stays boring, though, because nothing raises it. To get AI help, the user installs Claude Code and runs `claude` once to log in, or installs Codex and runs `codex login`, then runs the command again.
+If the output says `AI: off`, `PR_XRAY_AI=none` is set. The page still works (the diff, the important/boring split and the code view), but nothing gets summarized or labeled.
