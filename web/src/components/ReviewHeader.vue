@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { copyText } from '@/lib/clipboard'
 import type { Review } from '@shared/types'
 
-const props = defineProps<{ review: Review; reviewedCount: number; importantCount: number }>()
+const props = defineProps<{ review: Review; reviewedCount: number; importantCount: number; checking: boolean }>()
 const emit = defineEmits<{ retry: [] }>()
 
 const expanded = ref(false)
@@ -67,15 +67,22 @@ const meta = computed(() => {
       <span class="review-header-progress">Saved copy, read-only</span>
     </div>
     <div v-else class="review-header-actions">
-      <span class="review-header-progress" :class="{ 'review-header-progress--done': reviewedCount === importantCount }">
-        {{ reviewedCount }} of {{ importantCount }} important files reviewed
+      <span class="review-header-progress" :class="{ 'review-header-progress--done': reviewedCount === importantCount && !checking }">
+        {{ reviewedCount }} of {{ importantCount }} important files reviewed{{ checking ? ' so far' : '' }}
       </span>
     </div>
+    <div
+      v-if="review.aiStatus === 'pending'"
+      class="review-header-busy"
+      role="progressbar"
+      aria-label="Finding the important files"
+    />
   </header>
 </template>
 
 <style scoped>
 .review-header {
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -147,6 +154,28 @@ const meta = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 .review-header-progress--done { color: var(--color-ok); }
+
+/* Runs along the header's bottom edge while the AI decides which files are important. */
+.review-header-busy {
+  position: absolute;
+  inset: auto 0 -1px 0;
+  height: 3px;
+  overflow: hidden;
+  background: var(--color-select-soft);
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 35%;
+    background: var(--color-select);
+    animation: review-header-busy 1.3s ease-in-out infinite;
+  }
+}
+@keyframes review-header-busy {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(290%); }
+}
 
 @media (max-width: 900px) {
   .review-header { grid-template-columns: auto minmax(0, 1fr); }

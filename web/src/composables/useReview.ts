@@ -11,6 +11,8 @@ export function useReview() {
   const important = computed(() => review.value?.files.filter((f) => f.class === 'important') ?? [])
   const boring = computed(() => review.value?.files.filter((f) => f.class === 'boring') ?? [])
   const reviewedCount = computed(() => important.value.filter((f) => f.reviewed).length)
+  /** The AI hasn't finished deciding which boring files are really important yet. */
+  const checking = computed(() => review.value?.aiStatus === 'pending' || review.value?.aiStatus === 'waiting')
 
   function poll() {
     clearTimeout(timer)
@@ -52,7 +54,7 @@ export function useReview() {
     if (f) f.why = why
   }
 
-  return { review, error, loading, important, boring, reviewedCount, open, update, retryAi, learnWhy }
+  return { review, error, loading, important, boring, reviewedCount, checking, open, update, retryAi, learnWhy }
 }
 
 export function useFileView(key: () => string | undefined) {
