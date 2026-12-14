@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { resolveTarget, UserError } from './target.ts'
+import { resolveTarget, resolveUncommitted, UserError } from './target.ts'
 import { cacheDir, logFile, NAME, serverFile } from './server/paths.ts'
 import type { ReviewRef } from './shared/types.ts'
 
@@ -12,6 +12,8 @@ declare const __VERSION__: string
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : '0.0.0-dev'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DIST = resolve(HERE, process.env.PR_XRAY_WEB ?? 'web')
+/** How to run this same build again: `node <absolute path of this file>`. */
+const SELF = `node ${JSON.stringify(fileURLToPath(import.meta.url))}`
 const DEFAULT_PORT = 4317
 const HOST = '127.0.0.1'
 
@@ -22,10 +24,13 @@ Usage (inside a git repo):
   ${NAME} <base>..<head>       e.g. main..feature/login
   ${NAME} <head>               compare a branch with the default branch
   ${NAME}                      compare the current branch with the default branch
+  ${NAME} --uncommitted        review uncommitted changes (staged, unstaged, new files) against the last commit
+  ${NAME} --uncommitted <base> review the current branch plus uncommitted changes against <base>, e.g. main
   ${NAME} stop                 stop a server started with --detach
 
 Options:
   --repo <path>      repository to use (default: current folder)
+  --uncommitted      include uncommitted changes (see above); your files, index and branch are not changed
   --port <n>         port to listen on (default: ${DEFAULT_PORT}, or the next free one)
   --no-open          don't open the browser
   --detach           run the server in the background and exit once it's ready
@@ -105,7 +110,7 @@ function sandboxNote(ref: ReviewRef): string | undefined {
   const env = process.env
   if (!env.CODEX_TOOL_CALL_ID && !env.CODEX_SANDBOX && !env.CODEX_SANDBOX_NETWORK_DISABLED) return undefined
   const args = process.argv.slice(2).filter((a) => a !== '--detach' && a !== '--no-open').map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`))
-  return `started from an agent sandbox, which may stop the server when the agent's command ends. If the link doesn't open, run this yourself in a terminal: cd ${JSON.stringify(ref.repo)} && npx -y ${NAME}@latest ${args.join(' ')}`
+  return `started from an agent sandbox, which may stop the server when the agent's command ends. If the link doesn't open, run this yourself in a terminal: cd ${JSON.stringify(ref.repo)} && ${SELF} ${args.join(' ')}`
 }
 
 function describe(ref: ReviewRef) {
@@ -136,7 +141,7 @@ async function serve(ref: ReviewRef, opts: { port?: number; open: boolean; detac
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { cleanup(); process.exit(0) })
   process.on('exit', cleanup)
   if (!opts.detached) {
-    // `npx` doesn't forward SIGTERM to us. If our parent goes away, we were orphaned: clean up and stop too.
+    // A wrapper (npx, an agent's shell) may not forward SIGTERM to us. If our parent goes away, we were orphaned: clean up and stop too.
     const parent = process.ppid
     setInterval(() => {
       if (process.ppid !== parent) { cleanup(); process.exit(0) }
@@ -181,6 +186,7 @@ async function main() {
         port: { type: 'string' },
         'no-open': { type: 'boolean' },
         detach: { type: 'boolean' },
+        uncommitted: { type: 'boolean', short: 'u' },
         static: { type: 'string' },
         version: { type: 'boolean', short: 'v' },
         help: { type: 'boolean', short: 'h' },
@@ -226,7 +232,9 @@ async function main() {
   }
   const open = !v['no-open']
 
-  const ref = await resolveTarget(positionals[0], v.repo)
+  if (v.uncommitted && positionals[0] && /^https?:\/\//.test(positionals[0]))
+    throw new UserError(`--uncommitted reviews your local changes, not a PR link. Drop one of them.`)
+  const ref = v.uncommitted ? await resolveUncommitted(positionals[0], v.repo) : await resolveTarget(positionals[0], v.repo)
   say(`reviewing ${describe(ref)} in ${ref.repo}`)
 
   if (v.static) {
@@ -257,7 +265,7 @@ async function main() {
   } else if (existing && (port === undefined || port === existing.port)) {
     const r = await api<{ key: string; files: unknown[] }>(existing.url, '/api/reviews', ref)
     const url = `${existing.url}/review/${r.key}`
-    printReady(url, r.files.length, `opened in the server already running (pid ${existing.pid}). Stop it with: npx -y ${NAME}@latest stop`)
+    printReady(url, r.files.length, `opened in the server already running (pid ${existing.pid}). Stop it with: ${SELF} stop`)
     if (open) openBrowser(url)
     return
   }
@@ -278,7 +286,7 @@ async function main() {
     child.unref()
     child.disconnect?.()
     say(msg.ai)
-    printReady(msg.url, msg.files, `running in the background (pid ${child.pid}), only on this machine. Stop it with: npx -y ${NAME}@latest stop`)
+    printReady(msg.url, msg.files, `running in the background (pid ${child.pid}), only on this machine. Stop it with: ${SELF} stop`)
     const note = sandboxNote(ref)
     if (note) say(note)
     if (open) openBrowser(msg.url)

@@ -1,7 +1,7 @@
 // HTTP API + static UI. node:http only.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 import * as review from './review.ts'
 import * as db from './store.ts'
@@ -52,15 +52,15 @@ const MIME: Record<string, string> = {
 
 async function serveStatic(dist: string, path: string, res: ServerResponse) {
   let file = join(dist, decodeURIComponent(path))
-  if (!file.startsWith(dist + sep) || !existsSync(file)) file = join(dist, 'index.html')
+  if (!file.startsWith(dist + sep) || !existsSync(file) || !statSync(file).isFile()) file = join(dist, 'index.html')
   if (!existsSync(file)) {
     res.writeHead(404).end('UI not built. Run `npm run build`.')
     return
   }
-  const immutable = file.includes(`${sep}assets${sep}`)
+  // Asset names carry no content hash, so never cache long: an upgrade must load the new UI.
   res.writeHead(200, {
     'content-type': MIME[extname(file)] ?? 'application/octet-stream',
-    'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'cache-control': 'no-cache',
   })
   res.end(await readFile(file))
 }

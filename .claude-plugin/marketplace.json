@@ -2,13 +2,13 @@
   "name": "pr-xray",
   "description": "pr-xray: review PRs and branches in a local page that explains the code.",
   "owner": {
-    "name": "OWNER"
+    "name": "miladd3"
   },
   "plugins": [
     {
       "name": "pr-xray",
       "source": "./",
-      "description": "Review a PR or branch in a local page: important code in full, boring code summarized, every symbol explained."
+      "description": "Review a PR, branch or uncommitted changes in a local page: important code in full, boring code summarized, every symbol explained."
     }
   ]
 }

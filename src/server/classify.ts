@@ -8,18 +8,8 @@ export interface ImportanceConfig {
   aiFlags: boolean
 }
 
-export const DEFAULT_CONFIG: ImportanceConfig = {
-  rules: [
-    { path: '**/auth/**', class: 'important' },
-    { path: '**/billing/**', class: 'important' },
-    { path: '**/migrations/**', class: 'important' },
-    { path: '**/*.test.*', class: 'boring' },
-    { path: '**/*.spec.*', class: 'boring' },
-    { path: '**/generated/**', class: 'boring' },
-  ],
-  fallback: 'boring',
-  aiFlags: true,
-}
+/** No factory.yaml (or an empty one): no path rules. Every file starts boring and the AI check raises risky ones. */
+export const DEFAULT_CONFIG: ImportanceConfig = { rules: [], fallback: 'boring', aiFlags: true }
 
 export function parseConfig(yamlText: string | null): ImportanceConfig {
   if (!yamlText) return DEFAULT_CONFIG
@@ -41,7 +31,6 @@ export function parseConfig(yamlText: string | null): ImportanceConfig {
     if (r.default === 'important' || r.default === 'boring') cfg.fallback = r.default
     if (typeof r.ai_flags === 'boolean') cfg.aiFlags = r.ai_flags
   }
-  if (cfg.rules.length === 0) cfg.rules = DEFAULT_CONFIG.rules
   return cfg
 }
 

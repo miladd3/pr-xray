@@ -1,12 +1,50 @@
 # pr-xray
 
-**See what a pull request actually does before you approve it.** pr-xray opens a local review page where the important code is shown in full, the boring code is summarized, and every name explains itself on hover.
+**See what a pull request actually does before you approve it.** pr-xray opens a local review page for a GitHub PR, a branch, or your uncommitted changes, where the important code is shown in full, the boring code is summarized, and every name explains itself on hover.
 
-```sh
-npx skills add OWNER/pr-xray
+## Install
+
+You need [Node.js 20+](https://nodejs.org) and git.
+
+**Easiest: ask your agent.** Paste this into Claude Code, Codex, Cursor or any coding agent:
+
+```text
+Install the pr-xray skill for yourself from https://github.com/miladd3/pr-xray.
+1. Check that Node.js 20 or newer and git are installed. If not, tell me what to install and stop.
+2. Clone it: git clone --depth 1 https://github.com/miladd3/pr-xray <a temp folder>
+3. Copy its skills/pr-xray folder, with everything inside it (the app/ folder too), into the folder
+   where you load your skills, e.g. ~/.claude/skills/pr-xray for Claude Code or ~/.agents/skills/pr-xray
+   for agents using the shared folder. Replace an older copy if there is one.
+4. Check it runs: node <that folder>/app/pr-xray.mjs --help
+5. Do not create a factory.yaml in my repos. pr-xray works without one: the AI check decides which
+   files are important. Add a rule only if I ask, or when you are sure a path is always important.
+6. Tell me where you installed it and that I can now say "review PR <link>", "review branch <name>"
+   or "review my uncommitted changes".
 ```
 
-Then tell your coding agent: *"review PR https://github.com/acme/shop/pull/42"* or *"review branch feature/retry against main"*. It opens the page for you.
+Or install it yourself, one of:
+
+**Any agent** (Claude Code, Codex, Cursor, Gemini CLI, Copilot, …): run this in a terminal and pick your agents when asked.
+
+```sh
+npx skills add miladd3/pr-xray
+```
+
+**Claude Code plugin**: type these in Claude Code.
+
+```
+/plugin marketplace add miladd3/pr-xray
+/plugin install pr-xray@pr-xray
+```
+
+**By hand**: copy the skill folder into your agent's skills folder (here, Claude Code's).
+
+```sh
+git clone --depth 1 https://github.com/miladd3/pr-xray /tmp/pr-xray
+cp -r /tmp/pr-xray/skills/pr-xray ~/.claude/skills/
+```
+
+Then tell your coding agent: *"review PR https://github.com/acme/shop/pull/42"*, *"review branch feature/retry against main"*, or *"let me review what you just wrote"* (uncommitted changes). It opens the page for you.
 
 ![pr-xray review page](docs/screenshot.png)
 <!-- TODO: replace with a GIF of hover → ask → flow on the demo repo -->
@@ -17,28 +55,34 @@ AI agents now write a lot of the pull requests. Reviewing them is the slow part.
 
 ## What's different
 
-- **Important vs boring.** Files are classed by rules you keep in the repo (`factory.yaml`, optional) and by an AI check that raises a "boring" file when it touches money, auth, data or a public API. Important files are shown in full and must be marked reviewed before you approve. Boring files collapse into a one-line summary.
+- **Important vs boring.** An AI check raises a file to important when it touches money, auth, data or a public API; everything else starts boring. Optional rules in a `factory.yaml` can pin paths you're sure about. Important files are shown in full and must be marked reviewed before you approve. Boring files collapse into a one-line summary.
 - **Hover labels.** Every name in the code gets a one-word label (`retries`, `validates`, `pays`) and one plain sentence, plus whether this change added, changed or only used it.
 - **Ask per symbol.** Click a name and ask about it. The question goes out with that symbol's code, its callers and callees, and the diff. Answers are saved as review notes.
 - **Checked runtime flow.** Ask "what runs when checkout is submitted?" and get a numbered path through the code. Each step names a file and a symbol, and pr-xray checks that the symbol exists there and is called by an earlier step. Unchecked steps are flagged, not hidden.
 
 ## Use it without an agent
 
-Inside a git repo:
+The skill folder carries the whole app, so it needs only Node.js, with no `npm install`. Clone the repo once, then run it inside the git repo you want to review:
 
 ```sh
-npx -y pr-xray@latest https://github.com/acme/shop/pull/42   # a GitHub PR
-npx -y pr-xray@latest main..feature/retry                     # two branches
-npx -y pr-xray@latest feature/retry                           # branch vs the default branch
-npx -y pr-xray@latest                                         # current branch vs the default branch
+git clone --depth 1 https://github.com/miladd3/pr-xray ~/pr-xray
+X=~/pr-xray/skills/pr-xray/app/pr-xray.mjs
+node $X https://github.com/acme/shop/pull/42   # a GitHub PR
+node $X main..feature/retry                     # two branches
+node $X feature/retry                           # branch vs the default branch
+node $X                                         # current branch vs the default branch
+node $X --uncommitted                           # uncommitted changes (staged, unstaged, new files) vs the last commit
+node $X --uncommitted main                      # current branch + uncommitted changes vs main
 ```
+
+`--uncommitted` reviews a snapshot of your working tree and doesn't touch your files, index or branch. Files in `.gitignore` are left out. Run it again after more edits to get a fresh page.
 
 | Option | What it does |
 | --- | --- |
 | `--repo <path>` | Use another repository than the current folder |
 | `--port <n>` | Listen on this port (default 4317, or the next free one) |
 | `--no-open` | Print the URL without opening a browser |
-| `--detach` | Run in the background and exit once the page is ready (`pr-xray stop` ends it) |
+| `--detach` | Run in the background and exit once the page is ready (`node $X stop` ends it) |
 | `--static out.html` | Write one self-contained HTML file with the summaries and labels, to share. Ask and Flow are off in it. |
 
 ## Requirements
@@ -56,14 +100,7 @@ npx -y pr-xray@latest                                         # current branch v
 
 ## Supported agents
 
-The skill uses the open [Agent Skills](https://agentskills.io) format, so `npx skills add` installs it for the agents it finds on your machine: Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, and others the `skills` CLI supports.
-
-In Claude Code you can also install it as a plugin:
-
-```
-/plugin marketplace add OWNER/pr-xray
-/plugin install pr-xray@pr-xray
-```
+The skill uses the open [Agent Skills](https://agentskills.io) format, so `npx skills add` installs it for the agents it finds on your machine: Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, and others the `skills` CLI supports. Any other agent that reads `SKILL.md` folders works with the by-hand install.
 
 ## FAQ
 
@@ -71,19 +108,16 @@ In Claude Code you can also install it as a plugin:
 
 **Which languages get labels and flow checks?** TypeScript/JavaScript, Python and Rust have symbol detection. Other files still show in the diff and get summaries.
 
-**Can I change what counts as important?** Add a `factory.yaml` to the repo:
+**Can I change what counts as important?** You usually don't need to. With no `factory.yaml`, every file starts as boring and the AI check raises any file that touches money, auth, data or a public API to important. Add a `factory.yaml` to the repo only for paths you're sure about:
 
 ```yaml
 importance:            # first matching rule wins
-  - path: "src/auth/**"
+  - path: "src/payments/**"
     class: important
-  - path: "**/*.test.*"
-    class: boring
-  - default: boring
-  - ai_flags: true     # let AI raise a boring file to important
+  - ai_flags: true     # let AI raise any boring file to important
 ```
 
-You can also flip a file's class in the page.
+Without a logged-in AI CLI, nothing is raised, so every file stays boring unless a rule says otherwise. You can also flip a file's class in the page.
 
 **Codex says the model isn't supported.** Set `PR_XRAY_CODEX_MODEL` to a model your plan offers, e.g. `PR_XRAY_CODEX_MODEL=gpt-5.6-terra`.
 
@@ -96,8 +130,8 @@ You can also flip a file's class in the page.
 ```sh
 npm install
 npm run demo        # creates .demo/shop with a branch to review
-npm run build       # dist/cli.js + dist/web (UI rules: FRONTEND.md)
-node dist/cli.js --repo .demo/shop factory/retry-charges
+npm run build       # skills/pr-xray/app: pr-xray.mjs + web/ (commit it; the skill runs it. UI rules: FRONTEND.md)
+node skills/pr-xray/app/pr-xray.mjs --repo .demo/shop factory/retry-charges
 ```
 
 ## License

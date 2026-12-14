@@ -1,16 +1,18 @@
-// Builds the publishable package: dist/cli.js (CLI + server, one ESM file, no runtime deps) and dist/web (UI).
+// Builds the app into the skill folder, so the skill runs it with plain `node`, no npm install:
+// skills/pr-xray/app/pr-xray.mjs (CLI + server, one ESM file, no runtime deps) and skills/pr-xray/app/web (UI).
 import { build } from 'esbuild'
 import { build as viteBuild } from 'vite'
 import { readFileSync, rmSync, chmodSync } from 'node:fs'
 
+const OUT = 'skills/pr-xray/app'
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-rmSync(new URL('../dist', import.meta.url), { recursive: true, force: true })
+rmSync(new URL(`../${OUT}`, import.meta.url), { recursive: true, force: true })
 
 await viteBuild({ configFile: new URL('../web/vite.config.ts', import.meta.url).pathname, logLevel: 'warn' })
 
 await build({
   entryPoints: ['src/cli.ts'],
-  outfile: 'dist/cli.js',
+  outfile: `${OUT}/pr-xray.mjs`,
   bundle: true,
   platform: 'node',
   format: 'esm',
@@ -21,5 +23,5 @@ await build({
   define: { __VERSION__: JSON.stringify(pkg.version) },
   logLevel: 'warning',
 })
-chmodSync('dist/cli.js', 0o755)
-console.log(`built pr-xray ${pkg.version} → dist/`)
+chmodSync(`${OUT}/pr-xray.mjs`, 0o755)
+console.log(`built pr-xray ${pkg.version} → ${OUT}/`)

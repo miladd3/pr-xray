@@ -1,8 +1,8 @@
 // Turns the CLI argument (PR link, base..head, or a branch) into a ReviewRef on a local repo.
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { reposDir } from './server/paths.ts'
+import { cacheDir, reposDir } from './server/paths.ts'
 import type { ReviewRef } from './shared/types.ts'
 
 /** An error caused by input or environment: printed as one line, no stack trace. */
@@ -10,9 +10,9 @@ export class UserError extends Error {}
 
 interface Run { code: number; out: string; err: string; missing?: boolean }
 
-function run(bin: string, args: string[], cwd?: string): Promise<Run> {
+function run(bin: string, args: string[], cwd?: string, env?: Record<string, string>): Promise<Run> {
   return new Promise((resolve) => {
-    execFile(bin, args, { cwd, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, out, stderr) => {
+    execFile(bin, args, { cwd, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } }, (err, out, stderr) => {
       const e = err as (NodeJS.ErrnoException & { code?: number | string }) | null
       if (e && e.code === 'ENOENT') return resolve({ code: -1, out: '', err: '', missing: true })
       resolve({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, out: String(out), err: String(stderr) })
@@ -22,8 +22,8 @@ function run(bin: string, args: string[], cwd?: string): Promise<Run> {
 
 const lastLine = (s: string) => s.trim().split('\n').filter(Boolean).pop()?.replace(/^(fatal|error): /, '') ?? ''
 
-async function git(repo: string, args: string[]): Promise<Run> {
-  const r = await run('git', ['-C', repo, ...args])
+async function git(repo: string, args: string[], env?: Record<string, string>): Promise<Run> {
+  const r = await run('git', ['-C', repo, ...args], undefined, env)
   if (r.missing) throw new UserError('git is not installed. Install it from https://git-scm.com and try again.')
   return r
 }
@@ -56,6 +56,54 @@ async function defaultBase(repo: string): Promise<string> {
   throw new UserError('could not find a default branch (main/master). Pass both: pr-xray <base>..<head>')
 }
 
+/**
+ * Review the working tree (staged, unstaged and untracked files, minus .gitignore'd ones) against `baseArg`
+ * (default: HEAD). The working tree is snapshotted into a commit object through a temporary index, so the
+ * user's index, branch and files are never touched. The snapshot's dates are fixed, so the same changes give
+ * the same commit (and the same review, with its notes) when run again.
+ */
+export async function resolveUncommitted(baseArg: string | undefined, repoOpt: string | undefined): Promise<ReviewRef> {
+  const repo = await repoRoot(resolve(repoOpt ?? process.cwd()))
+  if (baseArg && /\.{2}/.test(baseArg)) throw new UserError(`--uncommitted takes one base branch, not a range: ${baseArg}`)
+  const head = await git(repo, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
+  if (head.code !== 0) throw new UserError('this repo has no commits yet, so there is nothing to compare the changes with. Make a first commit.')
+  const headSha = head.out.trim()
+  const branch = (await git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).out.trim()
+
+  mkdirSync(cacheDir, { recursive: true })
+  const index = join(cacheDir, `index-${process.pid}-${Date.now()}`)
+  let tree: string
+  try {
+    const env = { GIT_INDEX_FILE: index }
+    for (const args of [['read-tree', 'HEAD'], ['add', '--all', '--', '.']]) {
+      const r = await git(repo, args, env)
+      if (r.code !== 0) throw new UserError(`could not read the uncommitted changes: ${lastLine(r.err)}`)
+    }
+    tree = (await git(repo, ['write-tree'], env)).out.trim()
+  } finally {
+    rmSync(index, { force: true })
+    rmSync(`${index}.lock`, { force: true })
+  }
+  if (tree === (await git(repo, ['rev-parse', 'HEAD^{tree}'])).out.trim())
+    throw new UserError(`there are no uncommitted changes in ${repo}. To review commits instead: pr-xray <branch>`)
+
+  const date = (await git(repo, ['show', '-s', '--format=%cI', 'HEAD'])).out.trim()
+  const id = { GIT_AUTHOR_NAME: 'pr-xray', GIT_AUTHOR_EMAIL: 'pr-xray@localhost', GIT_COMMITTER_NAME: 'pr-xray',
+    GIT_COMMITTER_EMAIL: 'pr-xray@localhost', GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }
+  const c = await git(repo, ['commit-tree', tree, '-p', headSha, '-m', 'Uncommitted changes (staged, unstaged and untracked files)'], id)
+  if (c.code !== 0) throw new UserError(`could not snapshot the uncommitted changes: ${lastLine(c.err)}`)
+  const snap = c.out.trim()
+  // Keep the snapshot reachable, so git gc doesn't drop it while it's being reviewed.
+  await git(repo, ['update-ref', 'refs/pr-xray/uncommitted', snap])
+
+  const base = baseArg ? await resolveRef(repo, baseArg) : headSha
+  if (baseArg && (await git(repo, ['merge-base', base, snap])).code !== 0)
+    throw new UserError(`"${base}" and your current branch share no history, so there is no diff to review.`)
+  const here = branch || headSha.slice(0, 7)
+  return { repo, base, head: snap, baseLabel: baseArg ? base : `${here} (last commit)`,
+    headLabel: baseArg ? `${here} + uncommitted changes` : 'uncommitted changes' }
+}
+
 const PR_URL = /^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/pull\/(\d+)(?:[/?#].*)?$/
 
 export async function resolveTarget(arg: string | undefined, repoOpt: string | undefined): Promise<ReviewRef> {
@@ -81,7 +129,7 @@ export async function resolveTarget(arg: string | undefined, repoOpt: string | u
   const base = baseName ? await resolveRef(repo, baseName) : await defaultBase(repo)
   const [h, b] = await Promise.all([git(repo, ['rev-parse', head]), git(repo, ['rev-parse', base])])
   if (!arg && h.out.trim() === b.out.trim())
-    throw new UserError(`you're on "${headName}", which has nothing new compared with "${base}". Name the branch to review: pr-xray <branch>`)
+    throw new UserError(`you're on "${headName}", which has nothing new compared with "${base}". Name the branch to review: pr-xray <branch>, or review uncommitted changes: pr-xray --uncommitted`)
   if (h.out.trim() === b.out.trim())
     throw new UserError(`"${headName}" is the same commit as "${base}", so there is nothing to review. Name a feature branch: pr-xray <branch>`)
   if ((await git(repo, ['merge-base', base, head])).code !== 0)

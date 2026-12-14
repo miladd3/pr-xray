@@ -14,10 +14,10 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "pr-xray": "dist/cli.js"
+    "pr-xray": "skills/pr-xray/app/pr-xray.mjs"
   },
   "files": [
-    "dist",
+    "skills",
     "README.md",
     "LICENSE"
   ],
