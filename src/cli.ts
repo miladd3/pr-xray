@@ -46,6 +46,7 @@ page's Ask and Flow give you prompts to paste into your chat. PR_XRAY_AI=claude|
 Data and worktrees live in ${cacheDir}. The server listens on ${HOST} only.`
 
 const say = (msg: string) => console.log(`${NAME}: ${msg}`)
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 interface ServerFile { pid: number; port: number; url: string; version: string }
 
@@ -121,25 +122,46 @@ function describe(ref: ReviewRef) {
   return `${ref.headLabel ?? ref.head} against ${ref.baseLabel ?? ref.base}`
 }
 
-function printReady(url: string, files: number, extra?: string) {
-  say(`review ready (${files} changed file${files === 1 ? '' : 's'})`)
-  console.log(`\n  ${url}\n`)
-  if (extra) say(extra)
+/** What to tell the user about an opened review. */
+interface Ready { url: string; files: number; ai: string; task?: string }
+
+function ready(r: Review, server: string): Ready {
+  return { url: `${server}/review/${r.key}`, files: r.files.length, ai: aiLine(r), task: chatTaskLine(r) }
 }
 
-/** Run the server in this process until SIGINT/SIGTERM. Returns the review URL once listening. */
-async function serve(ref: ReviewRef, opts: { port?: number; open: boolean; detached: boolean }) {
-  const { detectBackend } = await import('./server/agent.ts')
+/** Print where the review is and how the server runs, then open the browser. `ref` when this command started the server. */
+function announce(r: Ready, how: string, open: boolean, ref?: ReviewRef) {
+  say(r.ai)
+  say(`review ready (${plural(r.files, 'changed file')})`)
+  console.log(`\n  ${r.url}\n`)
+  say(how)
+  if (r.task) say(r.task)
+  const note = ref && sandboxNote(ref)
+  if (note) say(note)
+  if (open) openBrowser(r.url)
+}
+
+/** The server-side modules, loaded only when needed so --help and stop stay fast. */
+async function serverModules() {
+  const [agent, review, store] = await Promise.all([import('./server/agent.ts'), import('./server/review.ts'), import('./server/store.ts')])
+  /** Remove this process's worktrees and write the store, before exiting. */
+  const tidy = () => {
+    review.cleanupWorktrees()
+    store.flush()
+  }
+  return { detectBackend: agent.detectBackend, review, store, tidy }
+}
+
+/** Run the server in this process until SIGINT/SIGTERM. Resolves once it listens and the review is open. */
+async function serve(ref: ReviewRef, opts: { port?: number; detached: boolean }): Promise<Ready> {
+  const { detectBackend, review, tidy } = await serverModules()
   const { defineRoutes, listen } = await import('./server/http.ts')
-  const review = await import('./server/review.ts')
-  const store = await import('./server/store.ts')
 
   let cleaned = false
   const cleanup = () => {
     if (cleaned) return
     cleaned = true
-    review.cleanupWorktrees()
-    store.flush()
+    tidy()
     if (readServerFile()?.pid === process.pid) rmSync(serverFile, { force: true })
   }
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { cleanup(); process.exit(0) })
@@ -152,7 +174,7 @@ async function serve(ref: ReviewRef, opts: { port?: number; open: boolean; detac
     }, 1000).unref()
   }
 
-  const backend = await detectBackend()
+  await detectBackend()
   defineRoutes({ name: NAME, version: VERSION, pid: process.pid })
   let bound: { port: number } | undefined
   const first = opts.port ?? DEFAULT_PORT
@@ -169,9 +191,7 @@ async function serve(ref: ReviewRef, opts: { port?: number; open: boolean; detac
   mkdirSync(cacheDir, { recursive: true })
   writeFileSync(serverFile, JSON.stringify({ pid: process.pid, port: bound.port, url: base, version: VERSION } satisfies ServerFile))
 
-  const r = await review.openReview(ref)
-  const url = `${base}/review/${r.key}`
-  return { url, files: r.files.length, ai: aiLine(r), task: chatTaskLine(r), base }
+  return ready(await review.openReview(ref), base)
 }
 
 function aiLine(r: Review) {
@@ -198,9 +218,7 @@ async function loadAnswer(key: string, file?: string) {
   if (s) out = await api(s.url, `/api/reviews/${encodeURIComponent(key)}/chat-answer`, given ?? {})
   else {
     process.env.PR_XRAY_QUIET = '1'
-    const { detectBackend } = await import('./server/agent.ts')
-    const review = await import('./server/review.ts')
-    const store = await import('./server/store.ts')
+    const { detectBackend, review, store, tidy } = await serverModules()
     if (!store.getRef(key)) throw new UserError(`no review with key ${key}. Start the review first, then load the answer.`)
     if (!process.env.PR_XRAY_AI) process.env.PR_XRAY_AI = 'chat'
     await detectBackend()
@@ -210,11 +228,10 @@ async function loadAnswer(key: string, file?: string) {
     } catch (e) {
       throw new UserError((e as Error).message)
     } finally {
-      review.cleanupWorktrees()
-      store.flush()
+      tidy()
     }
   }
-  say(`loaded summaries for ${out.files} file${out.files === 1 ? '' : 's'} and ${out.labels} label${out.labels === 1 ? '' : 's'}; ${out.important} file${out.important === 1 ? ' is' : 's are'} important.`)
+  say(`loaded summaries for ${plural(out.files, 'file')} and ${plural(out.labels, 'label')}; ${plural(out.important, 'file')} ${out.important === 1 ? 'is' : 'are'} important.`)
   say(s ? 'the open page updates by itself.' : 'no server is running; start the review again to see them.')
 }
 
@@ -252,7 +269,7 @@ async function main() {
   if (v.__serve) {
     const { ref, port } = JSON.parse(v.__serve) as { ref: ReviewRef; port?: number }
     try {
-      const s = await serve(ref, { port, open: false, detached: true })
+      const s = await serve(ref, { port, detached: true })
       process.send?.({ ok: true, ...s })
     } catch (e) {
       process.send?.({ ok: false, error: (e as Error).message })
@@ -289,10 +306,8 @@ async function main() {
   if (v.static) {
     const out = resolve(v.static)
     process.env.PR_XRAY_QUIET = '1'
-    const { detectBackend } = await import('./server/agent.ts')
+    const { detectBackend, tidy } = await serverModules()
     const { writeStatic } = await import('./static.ts')
-    const review = await import('./server/review.ts')
-    const store = await import('./server/store.ts')
     const backend = await detectBackend()
     if (backend === 'none') say('AI: off, so the file has no summaries or labels.')
     if (backend === 'chat') say('AI: your AI chat. The file has the summaries and labels only if your chat already wrote them (see the chat task of a live review).')
@@ -301,8 +316,7 @@ async function main() {
       if (r.aiStatus === 'error') say(`AI summary failed: ${r.aiError}`)
       say(`wrote ${out} (${Math.round(bytes / 1024)} KB). Open it in any browser; Ask and Flow are disabled in it.`)
     } finally {
-      review.cleanupWorktrees()
-      store.flush()
+      tidy()
     }
     return
   }
@@ -313,14 +327,8 @@ async function main() {
     say(`stopping the running ${NAME} ${existing.version} server to start ${VERSION}.`)
     await stopServer(existing)
   } else if (existing && (port === undefined || port === existing.port)) {
-    const r = await api<Review>(existing.url, '/api/reviews', ref)
-    const url = `${existing.url}/review/${r.key}`
-    say(aiLine(r))
-    printReady(url, r.files.length, `opened in the server already running (pid ${existing.pid}). Stop it with: ${SELF} stop`)
-    const task = chatTaskLine(r)
-    if (task) say(task)
-    if (open) openBrowser(url)
-    return
+    const r = ready(await api<Review>(existing.url, '/api/reviews', ref), existing.url)
+    return announce(r, `opened in the server already running (pid ${existing.pid}). Stop it with: ${SELF} stop`, open)
   }
 
   if (v.detach) {
@@ -331,29 +339,18 @@ async function main() {
       stdio: ['ignore', log, log, 'ipc'],
       env: process.env,
     })
-    const msg = await new Promise<any>((res) => {
+    const msg = await new Promise<({ ok: true } & Ready) | { ok: false; error: string }>((res) => {
       child.once('message', res)
       child.once('exit', (code) => res({ ok: false, error: `server exited (${code}). See ${logFile}` }))
     })
     if (!msg.ok) throw new UserError(msg.error)
     child.unref()
     child.disconnect?.()
-    say(msg.ai)
-    printReady(msg.url, msg.files, `running in the background (pid ${child.pid}), only on this machine. Stop it with: ${SELF} stop`)
-    if (msg.task) say(msg.task)
-    const note = sandboxNote(ref)
-    if (note) say(note)
-    if (open) openBrowser(msg.url)
+    announce(msg, `running in the background (pid ${child.pid}), only on this machine. Stop it with: ${SELF} stop`, open, ref)
     process.exit(0)
   }
 
-  const s = await serve(ref, { port, open, detached: false })
-  say(s.ai)
-  printReady(s.url, s.files, 'serving only on this machine. Press Ctrl+C to stop.')
-  if (s.task) say(s.task)
-  const note = sandboxNote(ref)
-  if (note) say(note)
-  if (open) openBrowser(s.url)
+  announce(await serve(ref, { port, detached: false }), 'serving only on this machine. Press Ctrl+C to stop.', open, ref)
 }
 
 main().catch((e) => {

@@ -9302,6 +9302,7 @@ Copilot in VS Code): pr-xray prints a task file for the chat agent to fill with 
 page's Ask and Flow give you prompts to paste into your chat. PR_XRAY_AI=claude|codex|chat|none forces one.
 Data and worktrees live in ${cacheDir}. The server listens on ${HOST} only.`;
 var say = (msg) => console.log(`${NAME}: ${msg}`);
+var plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function readServerFile() {
   try {
     return JSON.parse(readFileSync5(serverFile, "utf8"));
@@ -9364,24 +9365,37 @@ function sandboxNote(ref) {
 function describe(ref) {
   return `${ref.headLabel ?? ref.head} against ${ref.baseLabel ?? ref.base}`;
 }
-function printReady(url, files, extra) {
-  say(`review ready (${files} changed file${files === 1 ? "" : "s"})`);
+function ready(r, server) {
+  return { url: `${server}/review/${r.key}`, files: r.files.length, ai: aiLine(r), task: chatTaskLine(r) };
+}
+function announce(r, how, open, ref) {
+  say(r.ai);
+  say(`review ready (${plural(r.files, "changed file")})`);
   console.log(`
-  ${url}
+  ${r.url}
 `);
-  if (extra) say(extra);
+  say(how);
+  if (r.task) say(r.task);
+  const note = ref && sandboxNote(ref);
+  if (note) say(note);
+  if (open) openBrowser(r.url);
+}
+async function serverModules() {
+  const [agent, review, store] = await Promise.all([Promise.resolve().then(() => (init_agent(), agent_exports)), Promise.resolve().then(() => (init_review(), review_exports)), Promise.resolve().then(() => (init_store(), store_exports))]);
+  const tidy = () => {
+    review.cleanupWorktrees();
+    store.flush();
+  };
+  return { detectBackend: agent.detectBackend, review, store, tidy };
 }
 async function serve(ref, opts) {
-  const { detectBackend: detectBackend2 } = await Promise.resolve().then(() => (init_agent(), agent_exports));
+  const { detectBackend: detectBackend2, review, tidy } = await serverModules();
   const { defineRoutes: defineRoutes2, listen: listen2 } = await Promise.resolve().then(() => (init_http(), http_exports));
-  const review = await Promise.resolve().then(() => (init_review(), review_exports));
-  const store = await Promise.resolve().then(() => (init_store(), store_exports));
   let cleaned = false;
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
-    review.cleanupWorktrees();
-    store.flush();
+    tidy();
     if (readServerFile()?.pid === process.pid) rmSync4(serverFile, { force: true });
   };
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => {
@@ -9398,7 +9412,7 @@ async function serve(ref, opts) {
       }
     }, 1e3).unref();
   }
-  const backend2 = await detectBackend2();
+  await detectBackend2();
   defineRoutes2({ name: NAME, version: VERSION, pid: process.pid });
   let bound;
   const first = opts.port ?? DEFAULT_PORT;
@@ -9414,9 +9428,7 @@ async function serve(ref, opts) {
   const base = `http://${HOST}:${bound.port}`;
   mkdirSync5(cacheDir, { recursive: true });
   writeFileSync5(serverFile, JSON.stringify({ pid: process.pid, port: bound.port, url: base, version: VERSION }));
-  const r = await review.openReview(ref);
-  const url = `${base}/review/${r.key}`;
-  return { url, files: r.files.length, ai: aiLine(r), task: chatTaskLine(r), base };
+  return ready(await review.openReview(ref), base);
 }
 function aiLine(r) {
   const b = r.ai.backend;
@@ -9442,9 +9454,7 @@ async function loadAnswer(key, file) {
   if (s) out = await api(s.url, `/api/reviews/${encodeURIComponent(key)}/chat-answer`, given ?? {});
   else {
     process.env.PR_XRAY_QUIET = "1";
-    const { detectBackend: detectBackend2 } = await Promise.resolve().then(() => (init_agent(), agent_exports));
-    const review = await Promise.resolve().then(() => (init_review(), review_exports));
-    const store = await Promise.resolve().then(() => (init_store(), store_exports));
+    const { detectBackend: detectBackend2, review, store, tidy } = await serverModules();
     if (!store.getRef(key)) throw new UserError(`no review with key ${key}. Start the review first, then load the answer.`);
     if (!process.env.PR_XRAY_AI) process.env.PR_XRAY_AI = "chat";
     await detectBackend2();
@@ -9454,11 +9464,10 @@ async function loadAnswer(key, file) {
     } catch (e) {
       throw new UserError(e.message);
     } finally {
-      review.cleanupWorktrees();
-      store.flush();
+      tidy();
     }
   }
-  say(`loaded summaries for ${out.files} file${out.files === 1 ? "" : "s"} and ${out.labels} label${out.labels === 1 ? "" : "s"}; ${out.important} file${out.important === 1 ? " is" : "s are"} important.`);
+  say(`loaded summaries for ${plural(out.files, "file")} and ${plural(out.labels, "label")}; ${plural(out.important, "file")} ${out.important === 1 ? "is" : "are"} important.`);
   say(s ? "the open page updates by itself." : "no server is running; start the review again to see them.");
 }
 async function main() {
@@ -9493,8 +9502,8 @@ async function main() {
   if (v.__serve) {
     const { ref: ref2, port: port2 } = JSON.parse(v.__serve);
     try {
-      const s2 = await serve(ref2, { port: port2, open: false, detached: true });
-      process.send?.({ ok: true, ...s2 });
+      const s = await serve(ref2, { port: port2, detached: true });
+      process.send?.({ ok: true, ...s });
     } catch (e) {
       process.send?.({ ok: false, error: e.message });
       process.exit(1);
@@ -9507,10 +9516,10 @@ async function main() {
     return loadAnswer(positionals[1], positionals[2]);
   }
   if (positionals[0] === "stop" && positionals.length === 1) {
-    const s2 = await runningServer();
-    if (!s2) return say("no server running.");
-    await stopServer(s2);
-    return say(`stopped the server on ${s2.url}.`);
+    const s = await runningServer();
+    if (!s) return say("no server running.");
+    await stopServer(s);
+    return say(`stopped the server on ${s.url}.`);
   }
   if (positionals.length > 1) throw new UserError(`expected one target, got ${positionals.length}: ${positionals.join(" ")}. See: ${NAME} --help`);
   let port;
@@ -9526,10 +9535,8 @@ async function main() {
   if (v.static) {
     const out = resolve3(v.static);
     process.env.PR_XRAY_QUIET = "1";
-    const { detectBackend: detectBackend2 } = await Promise.resolve().then(() => (init_agent(), agent_exports));
+    const { detectBackend: detectBackend2, tidy } = await serverModules();
     const { writeStatic: writeStatic2 } = await Promise.resolve().then(() => (init_static(), static_exports));
-    const review = await Promise.resolve().then(() => (init_review(), review_exports));
-    const store = await Promise.resolve().then(() => (init_store(), store_exports));
     const backend2 = await detectBackend2();
     if (backend2 === "none") say("AI: off, so the file has no summaries or labels.");
     if (backend2 === "chat") say("AI: your AI chat. The file has the summaries and labels only if your chat already wrote them (see the chat task of a live review).");
@@ -9538,8 +9545,7 @@ async function main() {
       if (r.aiStatus === "error") say(`AI summary failed: ${r.aiError}`);
       say(`wrote ${out} (${Math.round(bytes / 1024)} KB). Open it in any browser; Ask and Flow are disabled in it.`);
     } finally {
-      review.cleanupWorktrees();
-      store.flush();
+      tidy();
     }
     return;
   }
@@ -9548,14 +9554,8 @@ async function main() {
     say(`stopping the running ${NAME} ${existing.version} server to start ${VERSION}.`);
     await stopServer(existing);
   } else if (existing && (port === void 0 || port === existing.port)) {
-    const r = await api(existing.url, "/api/reviews", ref);
-    const url = `${existing.url}/review/${r.key}`;
-    say(aiLine(r));
-    printReady(url, r.files.length, `opened in the server already running (pid ${existing.pid}). Stop it with: ${SELF} stop`);
-    const task = chatTaskLine(r);
-    if (task) say(task);
-    if (open) openBrowser(url);
-    return;
+    const r = ready(await api(existing.url, "/api/reviews", ref), existing.url);
+    return announce(r, `opened in the server already running (pid ${existing.pid}). Stop it with: ${SELF} stop`, open);
   }
   if (v.detach) {
     mkdirSync5(cacheDir, { recursive: true });
@@ -9572,21 +9572,10 @@ async function main() {
     if (!msg.ok) throw new UserError(msg.error);
     child.unref();
     child.disconnect?.();
-    say(msg.ai);
-    printReady(msg.url, msg.files, `running in the background (pid ${child.pid}), only on this machine. Stop it with: ${SELF} stop`);
-    if (msg.task) say(msg.task);
-    const note2 = sandboxNote(ref);
-    if (note2) say(note2);
-    if (open) openBrowser(msg.url);
+    announce(msg, `running in the background (pid ${child.pid}), only on this machine. Stop it with: ${SELF} stop`, open, ref);
     process.exit(0);
   }
-  const s = await serve(ref, { port, open, detached: false });
-  say(s.ai);
-  printReady(s.url, s.files, "serving only on this machine. Press Ctrl+C to stop.");
-  if (s.task) say(s.task);
-  const note = sandboxNote(ref);
-  if (note) say(note);
-  if (open) openBrowser(s.url);
+  announce(await serve(ref, { port, detached: false }), "serving only on this machine. Press Ctrl+C to stop.", open, ref);
 }
 main().catch((e) => {
   if (e instanceof UserError) console.error(`${NAME}: error: ${e.message}`);
