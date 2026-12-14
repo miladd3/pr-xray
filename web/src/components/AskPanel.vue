@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import BaseButton from './BaseButton.vue'
+import BaseNotice from './BaseNotice.vue'
 import ChatHandoff from './ChatHandoff.vue'
 import { renderMarkdown } from '@/lib/markdown'
 import type { AskThread } from '@shared/types'
@@ -107,8 +108,8 @@ watch(() => [props.thread?.messages.length, props.pendingQuestion], async () => 
             />
           </template>
           <p v-else-if="sending" class="ask-panel-thinking">{{ chatMode ? 'Writing the prompt…' : 'Reading the code…' }}</p>
-          <p v-if="handoffError && !handoff" class="ask-panel-disabled">{{ handoffError }}</p>
-          <p v-if="disabledReason" class="ask-panel-disabled">{{ disabledReason }}</p>
+          <BaseNotice v-if="handoffError && !handoff">{{ handoffError }}</BaseNotice>
+          <BaseNotice v-if="disabledReason">{{ disabledReason }}</BaseNotice>
           <p v-else-if="chatMode && !thread && !handoff && !sending" class="ask-panel-chat-hint">
             Your question becomes a prompt with this name's code, callers and diff. Paste it into your AI chat, then paste the answer back here.
           </p>
@@ -245,14 +246,6 @@ watch(() => [props.thread?.messages.length, props.pendingQuestion], async () => 
   & :deep(pre code) { padding: 0; background: none; }
 }
 .ask-panel-thinking { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); animation: pulse 1.2s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: 0.4; } }
-.ask-panel-disabled {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border-left: 2px solid var(--color-warn);
-  background: var(--color-warn-soft);
-  font-size: var(--text-sm);
-}
 .ask-panel-chat-hint { margin: 0; font-size: var(--text-sm); color: var(--color-text-muted); }
 .ask-panel-suggestions { display: flex; flex-direction: column; gap: var(--space-2); }
 .ask-panel-suggestion {

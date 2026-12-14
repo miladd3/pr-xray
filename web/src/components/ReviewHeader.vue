@@ -142,7 +142,6 @@ const meta = computed(() => {
 .review-header-ai--off { color: var(--color-warn); animation: none; }
 .review-header-ai--waiting { animation: none; }
 .review-header-request { font-size: var(--text-xs); color: var(--color-text); word-break: break-all; margin: 0 var(--space-1); }
-@keyframes pulse { 50% { opacity: 0.45; } }
 .review-header-link {
   padding: 0;
   border: none;

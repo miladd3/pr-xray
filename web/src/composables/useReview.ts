@@ -1,11 +1,11 @@
 import { computed, onUnmounted, ref, shallowRef } from 'vue'
 import { getJson, patchJson, postJson, query } from '@/lib/http'
+import { useBusy } from './useBusy'
 import type { FileClass, FileView, Review } from '@shared/types'
 
 export function useReview() {
   const review = ref<Review | null>(null)
-  const error = ref<string | null>(null)
-  const loading = ref(false)
+  const { busy: loading, error, run } = useBusy()
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const important = computed(() => review.value?.files.filter((f) => f.class === 'important') ?? [])
@@ -32,16 +32,10 @@ export function useReview() {
 
   /** Load a review the server already opened (the CLI opens it before printing the link). */
   async function open(key: string) {
-    loading.value = true
-    error.value = null
-    try {
+    await run(async () => {
       review.value = await getJson<Review>(`/reviews/${encodeURIComponent(key)}`)
       poll()
-    } catch (e) {
-      error.value = (e as Error).message
-    } finally {
-      loading.value = false
-    }
+    })
   }
 
   async function update(patch: { path: string; override?: FileClass | null; reviewed?: boolean }) {

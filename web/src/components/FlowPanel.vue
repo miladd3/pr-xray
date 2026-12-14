@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import BaseButton from './BaseButton.vue'
+import BaseNotice from './BaseNotice.vue'
 import ChatHandoff from './ChatHandoff.vue'
 import type { Flow, FlowStep } from '@shared/types'
 
@@ -35,7 +36,7 @@ function submit() {
     <p v-if="flows.length === 0 && !tracing" class="flow-panel-hint">
       Ask what runs when something happens. You get the path through the code, with each step checked against it.
     </p>
-    <p v-if="disabledReason" class="flow-panel-disabled">{{ disabledReason }}</p>
+    <BaseNotice v-if="disabledReason">{{ disabledReason }}</BaseNotice>
     <div v-else-if="handoff" class="flow-panel-handoff">
       <p class="flow-panel-question">“{{ handoff.question }}”</p>
       <ChatHandoff
@@ -109,13 +110,6 @@ function submit() {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
-  font-size: var(--text-sm);
-}
-.flow-panel-disabled {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border-left: 2px solid var(--color-warn);
-  background: var(--color-warn-soft);
   font-size: var(--text-sm);
 }
 .flow-panel-error { margin: 0; color: var(--color-important); font-size: var(--text-sm); }

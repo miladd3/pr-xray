@@ -1,6 +1,6 @@
 # Frontend Guidelines
 
-Rules for the Factory web UI (Vue 3). Humans and agents writing UI code follow this file.
+Rules for the pr-xray web UI (Vue 3). Humans and agents writing UI code follow this file.
 
 Based on two articles by the project owner:
 
