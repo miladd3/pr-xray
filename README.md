@@ -1,12 +1,24 @@
 # pr-xray
 
-**See what a pull request actually does before you approve it.** pr-xray opens a local review page for a GitHub PR, a branch, or your uncommitted changes, where the important code is shown in full, the boring code is summarized, and every name explains itself on hover.
+**AI writes 600-line pull requests. You can't read them all. pr-xray shows you the code that matters.**
 
-## Install
+Review a GitHub PR, a branch, or your uncommitted changes in a local page: important code in full, boring code summarized in one line, and every name explained on hover. Works with Claude Code, Codex, Cursor, Copilot and other coding agents.
 
-You need [Node.js 20+](https://nodejs.org) and git.
+![pr-xray review page](docs/screenshot.png)
+<!-- TODO: replace with a GIF of hover → ask → flow on the demo repo -->
 
-**Easiest: ask your agent.** Paste this into Claude Code, Codex, Cursor, GitHub Copilot (agent mode) or any coding agent:
+## Quick start
+
+You need [Node.js 20+](https://nodejs.org) and git. Install the skill for your agents:
+
+```sh
+npx skills add miladd3/pr-xray
+```
+
+<details>
+<summary><b>Other ways to install</b>: ask your agent, Claude Code plugin, or by hand</summary>
+
+**Ask your agent.** Paste this into Claude Code, Codex, Cursor, GitHub Copilot (agent mode) or any coding agent:
 
 ```text
 Install the pr-xray skill for yourself from https://github.com/miladd3/pr-xray.
@@ -23,14 +35,6 @@ Install the pr-xray skill for yourself from https://github.com/miladd3/pr-xray.
    or "review my uncommitted changes".
 ```
 
-Or install it yourself, one of:
-
-**Any agent** (Claude Code, Codex, Cursor, Gemini CLI, Copilot, …): run this in a terminal and pick your agents when asked.
-
-```sh
-npx skills add miladd3/pr-xray
-```
-
 **Claude Code plugin**: type these in Claude Code.
 
 ```
@@ -45,6 +49,8 @@ git clone --depth 1 https://github.com/miladd3/pr-xray /tmp/pr-xray
 cp -r /tmp/pr-xray/skills/pr-xray ~/.claude/skills/     # or ~/.copilot/skills/
 ```
 
+</details>
+
 Then tell your coding agent what you want to review, in your own words. It opens the page for you:
 
 ```text
@@ -56,8 +62,7 @@ Then tell your coding agent what you want to review, in your own words. It opens
 
 `/pr-xray` works in agents with slash commands for skills (e.g. Claude Code). In any agent you can also just say `review PR https://github.com/acme/shop/pull/42` or `let me review what you just wrote`.
 
-![pr-xray review page](docs/screenshot.png)
-<!-- TODO: replace with a GIF of hover → ask → flow on the demo repo -->
+If pr-xray saves you review time, a ⭐ helps others find it.
 
 ## The problem
 
@@ -70,6 +75,12 @@ AI agents now write a lot of the pull requests. Reviewing them is the slow part.
 - **Hover labels.** Every name in the code gets a one-word label (`retries`, `validates`, `pays`) and one plain sentence, plus whether this change added, changed or only used it.
 - **Ask per symbol.** Click a name and ask about it. The question goes out with that symbol's code, its callers and callees, and the diff. Answers are saved as review notes.
 - **Checked runtime flow.** Ask "what runs when checkout is submitted?" and get a numbered path through the code. Each step names a file and a symbol, and pr-xray checks that the symbol exists there and is called by an earlier step. Unchecked steps are flagged, not hidden.
+
+## Why not just the GitHub diff or an AI review bot?
+
+- **The GitHub diff** shows every line with the same weight. pr-xray sorts files into important and boring, so your attention goes to auth, money, data and public APIs first.
+- **AI review bots** leave comments you still have to trust. pr-xray keeps you as the reviewer: it explains the code, answers your questions about a symbol, and checks every step of a runtime flow against the real code.
+- **Local and private.** It runs on your machine, uses the AI plan you already have (or none, in chat mode), and uploads nothing to a pr-xray service.
 
 ## GitHub Copilot in VS Code (no AI CLI needed)
 
