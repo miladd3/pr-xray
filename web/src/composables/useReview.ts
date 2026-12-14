@@ -11,7 +11,6 @@ export function useReview() {
   const important = computed(() => review.value?.files.filter((f) => f.class === 'important') ?? [])
   const boring = computed(() => review.value?.files.filter((f) => f.class === 'boring') ?? [])
   const reviewedCount = computed(() => important.value.filter((f) => f.reviewed).length)
-  const canApprove = computed(() => important.value.length === reviewedCount.value)
 
   function poll() {
     clearTimeout(timer)
@@ -42,10 +41,6 @@ export function useReview() {
     review.value = await patchJson<Review>(`/reviews/${review.value!.key}/files`, patch)
   }
 
-  async function decide(decision: 'approved' | 'changes_requested') {
-    review.value = await postJson<Review>(`/reviews/${review.value!.key}/decision`, { decision })
-  }
-
   async function retryAi() {
     review.value = await postJson<Review>(`/reviews/${review.value!.key}/retry`)
     poll()
@@ -57,7 +52,7 @@ export function useReview() {
     if (f) f.why = why
   }
 
-  return { review, error, loading, important, boring, reviewedCount, canApprove, open, update, decide, retryAi, learnWhy }
+  return { review, error, loading, important, boring, reviewedCount, open, update, retryAi, learnWhy }
 }
 
 export function useFileView(key: () => string | undefined) {

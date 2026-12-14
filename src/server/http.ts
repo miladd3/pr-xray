@@ -23,7 +23,6 @@ export function defineRoutes(info: ServerInfo) {
   route('GET', '/api/reviews/:key/hover', (p, q) =>
     review.hover(p.key, q.get('file') ?? '', q.get('symbol') ?? '', q.get('generate') === '1'))
   route('PATCH', '/api/reviews/:key/files', (p, _, b) => review.setFile(p.key, b.path, b))
-  route('POST', '/api/reviews/:key/decision', (p, _, b) => review.decide(p.key, b.decision))
   route('POST', '/api/reviews/:key/retry', (p) => review.retryAi(p.key))
   route('GET', '/api/reviews/:key/threads', (p) => review.listThreads(p.key))
   route('POST', '/api/reviews/:key/ask', (p, _, b) => review.ask(p.key, b))

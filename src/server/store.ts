@@ -13,7 +13,6 @@ interface Data {
   seq: number
   cache: Record<string, unknown>
   fileState: Record<string, Record<string, FileState>>
-  approvals: Record<string, { decision: 'approved' | 'changes_requested'; at: string }>
   threads: ThreadRec[]
   flows: FlowRec[]
   refs: Record<string, ReviewRef>
@@ -22,11 +21,12 @@ interface Data {
   cacheAt: Record<string, string>
 }
 
-const empty = (): Data => ({ version: 1, seq: 0, cache: {}, fileState: {}, approvals: {}, threads: [], flows: [], refs: {}, seen: {}, cacheAt: {} })
+const empty = (): Data => ({ version: 1, seq: 0, cache: {}, fileState: {}, threads: [], flows: [], refs: {}, seen: {}, cacheAt: {} })
 
 function load(): Data {
   try {
-    const d = JSON.parse(readFileSync(storeFile, 'utf8')) as Data
+    // `approvals`: left by older versions, which had Approve buttons.
+    const { approvals: _old, ...d } = JSON.parse(readFileSync(storeFile, 'utf8')) as Data & { approvals?: unknown }
     return d?.version === 1 ? { ...empty(), ...d } : empty()
   } catch {
     return empty()
@@ -75,15 +75,6 @@ export function setFileState(reviewKey: string, path: string, patch: { override?
   if (patch.override !== undefined) s.override = patch.override ?? undefined
   if (patch.reviewed !== undefined) s.reviewed = patch.reviewed
   save()
-}
-
-export function addApproval(reviewKey: string, decision: 'approved' | 'changes_requested') {
-  data.approvals[reviewKey] = { decision, at: now() }
-  save()
-}
-
-export function lastApproval(reviewKey: string) {
-  return data.approvals[reviewKey]
 }
 
 const publicThread = ({ reviewKey: _k, sessionId: _s, ...t }: ThreadRec): AskThread => clone(t)
@@ -151,12 +142,12 @@ export function prune(days: number): { reviews: number; answers: number } {
   const cutoff = new Date(Date.now() - days * 86_400_000).toISOString()
   const stamp = now()
   const old = new Set<string>()
-  for (const k of new Set([...Object.keys(data.refs), ...Object.keys(data.fileState), ...Object.keys(data.approvals),
+  for (const k of new Set([...Object.keys(data.refs), ...Object.keys(data.fileState),
     ...data.threads.map((t) => t.reviewKey), ...data.flows.map((f) => f.reviewKey)])) {
     if ((data.seen[k] ??= stamp) < cutoff) old.add(k)
   }
   for (const k of old) {
-    delete data.refs[k]; delete data.seen[k]; delete data.fileState[k]; delete data.approvals[k]
+    delete data.refs[k]; delete data.seen[k]; delete data.fileState[k]
     for (const c of Object.keys(data.cache)) if (c === `overview:${k}` || c.startsWith(`why:${k}:`)) delete data.cache[c]
   }
   data.threads = data.threads.filter((t) => !old.has(t.reviewKey))

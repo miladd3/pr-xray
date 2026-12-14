@@ -172,7 +172,6 @@ export function getReview(key: string): Review {
     key, ref: st.ref, baseSha: st.baseSha, headSha: st.headSha, commits: st.commits, files,
     overview: ov ? { overall: ov.overall, boringSummary: ov.boringSummary } : undefined,
     aiStatus: ov ? 'done' : st.aiStatus, aiError: st.aiError, labelsStatus: st.labelsStatus,
-    approval: db.lastApproval(key),
     ai: {
       backend: aiBackend(),
       enable: aiBackend() === 'none' ? ENABLE_AI : undefined,
@@ -578,15 +577,6 @@ function checkFlow(st: State, question: string, answer: { text: string; file: st
 export function setFile(key: string, path: string, patch: { override?: 'important' | 'boring' | null; reviewed?: boolean }) {
   state(key)
   db.setFileState(key, path, patch)
-  return getReview(key)
-}
-
-export function decide(key: string, decision: 'approved' | 'changes_requested') {
-  const r = getReview(key)
-  const pending = r.files.filter((f) => f.class === 'important' && !f.reviewed)
-  if (decision === 'approved' && pending.length)
-    throw httpError(400, `review these important files first: ${pending.map((f) => f.path).join(', ')}`)
-  db.addApproval(key, decision)
   return getReview(key)
 }
 

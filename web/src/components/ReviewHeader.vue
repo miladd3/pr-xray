@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import BaseButton from './BaseButton.vue'
 import { copyText } from '@/lib/clipboard'
 import type { Review } from '@shared/types'
 
-const props = defineProps<{ review: Review; reviewedCount: number; importantCount: number; canApprove: boolean }>()
-const emit = defineEmits<{ decide: [decision: 'approved' | 'changes_requested']; retry: [] }>()
+const props = defineProps<{ review: Review; reviewedCount: number; importantCount: number }>()
+const emit = defineEmits<{ retry: [] }>()
 
 const expanded = ref(false)
 const title = computed(() => props.review.commits.at(-1)?.subject ?? props.review.ref.head)
@@ -68,21 +67,9 @@ const meta = computed(() => {
       <span class="review-header-progress">Saved copy, read-only</span>
     </div>
     <div v-else class="review-header-actions">
-      <span class="review-header-progress" :class="{ 'review-header-progress--done': canApprove }">
+      <span class="review-header-progress" :class="{ 'review-header-progress--done': reviewedCount === importantCount }">
         {{ reviewedCount }} of {{ importantCount }} important files reviewed
       </span>
-      <span
-        v-if="review.approval"
-        class="review-header-decision"
-        :class="`review-header-decision--${review.approval.decision}`"
-      >{{ review.approval.decision === 'approved' ? 'Approved' : 'Changes requested' }}</span>
-      <BaseButton variant="danger" @click="emit('decide', 'changes_requested')">Request changes</BaseButton>
-      <BaseButton
-        variant="primary"
-        :disabled="!canApprove"
-        :title="canApprove ? '' : 'Mark every important file reviewed first'"
-        @click="emit('decide', 'approved')"
-      >Approve</BaseButton>
     </div>
   </header>
 </template>
@@ -160,9 +147,6 @@ const meta = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 .review-header-progress--done { color: var(--color-ok); }
-.review-header-decision { font-size: var(--text-sm); font-weight: 700; }
-.review-header-decision--approved { color: var(--color-ok); }
-.review-header-decision--changes_requested { color: var(--color-important); }
 
 @media (max-width: 900px) {
   .review-header { grid-template-columns: auto minmax(0, 1fr); }

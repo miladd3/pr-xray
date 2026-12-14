@@ -19,7 +19,7 @@ import { READ_ONLY_MESSAGE } from '@/lib/http'
 
 const route = useRoute()
 const router = useRouter()
-const { review, error, loading, important, boring, reviewedCount, canApprove, open, update, decide, retryAi, learnWhy } = useReview()
+const { review, error, loading, important, boring, reviewedCount, open, update, retryAi, learnWhy } = useReview()
 const key = () => review.value?.key
 const fileView = useFileView(key)
 const hover = useHover(key)
@@ -134,8 +134,6 @@ function toggleClass() {
         :review="review"
         :reviewed-count="reviewedCount"
         :important-count="important.length"
-        :can-approve="canApprove"
-        @decide="decide"
         @retry="retryAi"
       />
 

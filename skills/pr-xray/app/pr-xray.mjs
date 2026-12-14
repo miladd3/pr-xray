@@ -412,7 +412,6 @@ var init_git = __esm({
 // src/server/store.ts
 var store_exports = {};
 __export(store_exports, {
-  addApproval: () => addApproval,
   cacheGet: () => cacheGet,
   cacheSet: () => cacheSet,
   createThread: () => createThread,
@@ -421,7 +420,6 @@ __export(store_exports, {
   flush: () => flush,
   getRef: () => getRef,
   knownRepos: () => knownRepos,
-  lastApproval: () => lastApproval,
   prune: () => prune,
   publicThreadById: () => publicThreadById,
   saveFlow: () => saveFlow,
@@ -435,7 +433,7 @@ import { mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync, wri
 import { dirname } from "node:path";
 function load() {
   try {
-    const d = JSON.parse(readFileSync2(storeFile, "utf8"));
+    const { approvals: _old, ...d } = JSON.parse(readFileSync2(storeFile, "utf8"));
     return d?.version === 1 ? { ...empty(), ...d } : empty();
   } catch {
     return empty();
@@ -471,13 +469,6 @@ function setFileState(reviewKey, path, patch) {
   if (patch.override !== void 0) s.override = patch.override ?? void 0;
   if (patch.reviewed !== void 0) s.reviewed = patch.reviewed;
   save();
-}
-function addApproval(reviewKey, decision) {
-  data.approvals[reviewKey] = { decision, at: now() };
-  save();
-}
-function lastApproval(reviewKey) {
-  return data.approvals[reviewKey];
 }
 function threads(reviewKey) {
   return data.threads.filter((t) => t.reviewKey === reviewKey).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(publicThread);
@@ -530,7 +521,6 @@ function prune(days) {
   for (const k of /* @__PURE__ */ new Set([
     ...Object.keys(data.refs),
     ...Object.keys(data.fileState),
-    ...Object.keys(data.approvals),
     ...data.threads.map((t) => t.reviewKey),
     ...data.flows.map((f) => f.reviewKey)
   ])) {
@@ -540,7 +530,6 @@ function prune(days) {
     delete data.refs[k];
     delete data.seen[k];
     delete data.fileState[k];
-    delete data.approvals[k];
     for (const c of Object.keys(data.cache)) if (c === `overview:${k}` || c.startsWith(`why:${k}:`)) delete data.cache[c];
   }
   data.threads = data.threads.filter((t) => !old.has(t.reviewKey));
@@ -564,7 +553,7 @@ var init_store = __esm({
   "src/server/store.ts"() {
     "use strict";
     init_paths();
-    empty = () => ({ version: 1, seq: 0, cache: {}, fileState: {}, approvals: {}, threads: [], flows: [], refs: {}, seen: {}, cacheAt: {} });
+    empty = () => ({ version: 1, seq: 0, cache: {}, fileState: {}, threads: [], flows: [], refs: {}, seen: {}, cacheAt: {} });
     data = load();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     clone = (v) => structuredClone(v);
@@ -8338,7 +8327,6 @@ __export(review_exports, {
   ask: () => ask,
   askPrompt: () => askPrompt2,
   cleanupWorktrees: () => cleanupWorktrees,
-  decide: () => decide,
   ensureOpen: () => ensureOpen,
   fileView: () => fileView,
   flow: () => flow,
@@ -8502,7 +8490,6 @@ function getReview(key) {
     aiStatus: ov ? "done" : st.aiStatus,
     aiError: st.aiError,
     labelsStatus: st.labelsStatus,
-    approval: lastApproval(key),
     ai: {
       backend: aiBackend(),
       enable: aiBackend() === "none" ? ENABLE_AI : void 0,
@@ -8884,14 +8871,6 @@ function setFile(key, path, patch) {
   setFileState(key, path, patch);
   return getReview(key);
 }
-function decide(key, decision) {
-  const r = getReview(key);
-  const pending = r.files.filter((f) => f.class === "important" && !f.reviewed);
-  if (decision === "approved" && pending.length)
-    throw httpError(400, `review these important files first: ${pending.map((f) => f.path).join(", ")}`);
-  addApproval(key, decision);
-  return getReview(key);
-}
 function retryAi(key) {
   const st = state(key);
   if (st.aiStatus === "error") {
@@ -8962,7 +8941,6 @@ function defineRoutes(info) {
   route("GET", "/api/reviews/:key/file", (p, q) => fileView(p.key, q.get("path") ?? ""));
   route("GET", "/api/reviews/:key/hover", (p, q) => hover(p.key, q.get("file") ?? "", q.get("symbol") ?? "", q.get("generate") === "1"));
   route("PATCH", "/api/reviews/:key/files", (p, _, b) => setFile(p.key, b.path, b));
-  route("POST", "/api/reviews/:key/decision", (p, _, b) => decide(p.key, b.decision));
   route("POST", "/api/reviews/:key/retry", (p) => retryAi(p.key));
   route("GET", "/api/reviews/:key/threads", (p) => listThreads(p.key));
   route("POST", "/api/reviews/:key/ask", (p, _, b) => ask(p.key, b));
@@ -9099,7 +9077,7 @@ async function clean(opts) {
   if (opts.all) {
     const bytes = size(cacheDir);
     rmSync4(cacheDir, { recursive: true, force: true });
-    out.push(`removed ${cacheDir} (${mb(bytes)}): every saved review, note, approval and PR clone`);
+    out.push(`removed ${cacheDir} (${mb(bytes)}): every saved review, note and PR clone`);
     return out;
   }
   const { reviews, answers } = store.prune(opts.days);

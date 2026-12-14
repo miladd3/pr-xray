@@ -58,9 +58,8 @@ export interface Review {
   /** Which AI answers. `enable`: why Ask/Flow can't run and how to turn AI on.
    *  `task`: chat mode, the task file the chat agent fills to add summaries and labels, while they're missing. */
   ai: { backend: AiBackend; enable?: string; task?: string }
-  /** Set for a self-contained HTML export: Ask, Flow and decisions are disabled. */
+  /** Set for a self-contained HTML export: Ask and Flow are disabled. */
   readOnly?: boolean
-  approval?: { decision: 'approved' | 'changes_requested'; at: string }
 }
 
 export interface SymbolInfo {

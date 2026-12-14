@@ -31,7 +31,7 @@ function cleanRepo(repo: string): number {
   }
 }
 
-/** Returns one line per thing removed. `all`: everything, saved notes and approvals included. */
+/** Returns one line per thing removed. `all`: everything, saved notes included. */
 export async function clean(opts: { all: boolean; days: number; extraRepo?: string }): Promise<string[]> {
   const out: string[] = []
   const store = await import('./server/store.ts')
@@ -49,7 +49,7 @@ export async function clean(opts: { all: boolean; days: number; extraRepo?: stri
   if (opts.all) {
     const bytes = size(cacheDir)
     rmSync(cacheDir, { recursive: true, force: true })
-    out.push(`removed ${cacheDir} (${mb(bytes)}): every saved review, note, approval and PR clone`)
+    out.push(`removed ${cacheDir} (${mb(bytes)}): every saved review, note and PR clone`)
     return out
   }
 
