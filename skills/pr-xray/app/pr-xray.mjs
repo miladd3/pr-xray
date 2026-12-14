@@ -8903,6 +8903,7 @@ var init_review = __esm({
 var http_exports = {};
 __export(http_exports, {
   defineRoutes: () => defineRoutes,
+  idleMs: () => idleMs,
   listen: () => listen
 });
 import { createServer } from "node:http";
@@ -8955,6 +8956,7 @@ async function serveStatic(dist, path, res) {
 }
 function listen(opts) {
   const server = createServer(async (req, res) => {
+    lastRequest = Date.now();
     const host = (req.headers.host ?? "").replace(/:\d+$/, "");
     if (!["127.0.0.1", "localhost", "[::1]", opts.host].includes(host)) {
       res.writeHead(403).end("forbidden host");
@@ -8987,7 +8989,7 @@ function listen(opts) {
     });
   });
 }
-var routes, MIME;
+var routes, MIME, lastRequest, idleMs;
 var init_http = __esm({
   "src/server/http.ts"() {
     "use strict";
@@ -9003,6 +9005,8 @@ var init_http = __esm({
       ".woff2": "font/woff2",
       ".woff": "font/woff"
     };
+    lastRequest = Date.now();
+    idleMs = () => Date.now() - lastRequest;
   }
 });
 
@@ -9064,6 +9068,7 @@ var init_static = __esm({
 
 // src/cli.ts
 import { spawn as spawn3 } from "node:child_process";
+import { createHash as createHash2 } from "node:crypto";
 import { existsSync as existsSync4, mkdirSync as mkdirSync5, openSync, readFileSync as readFileSync5, rmSync as rmSync4, writeFileSync as writeFileSync5 } from "node:fs";
 import { dirname as dirname2, join as join7, resolve as resolve3 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9260,7 +9265,9 @@ var VERSION = true ? "0.1.2" : "0.0.0-dev";
 var HERE = dirname2(fileURLToPath(import.meta.url));
 var DIST = resolve3(HERE, process.env.PR_XRAY_WEB ?? "web");
 var SELF = `node ${JSON.stringify(fileURLToPath(import.meta.url))}`;
+var BUILD = createHash2("sha256").update(readFileSync5(fileURLToPath(import.meta.url))).digest("hex").slice(0, 12);
 var DEFAULT_PORT = 4317;
+var IDLE_MINUTES = Number(process.env.PR_XRAY_IDLE_MINUTES ?? 120);
 var HOST = "127.0.0.1";
 var HELP = `${NAME} ${VERSION} \u2014 review a pull request or branch locally, with AI help from your own logged-in CLI.
 
@@ -9271,7 +9278,7 @@ Usage (inside a git repo):
   ${NAME}                      compare the current branch with the default branch
   ${NAME} --uncommitted        review uncommitted changes (staged, unstaged, new files) against the last commit
   ${NAME} --uncommitted <base> review the current branch plus uncommitted changes against <base>, e.g. main
-  ${NAME} stop                 stop a server started with --detach
+  ${NAME} stop                 stop a server started with --detach (it also stops by itself after ${IDLE_MINUTES} idle minutes)
   ${NAME} load <key> [<file>]  load the summaries and labels your AI chat wrote for a review (chat mode, see below);
                                reads <file> if given, else the answer file the chat task names
 
@@ -9378,7 +9385,7 @@ async function serverModules() {
 }
 async function serve(ref, opts) {
   const { detectBackend: detectBackend2, review, tidy } = await serverModules();
-  const { defineRoutes: defineRoutes2, listen: listen2 } = await Promise.resolve().then(() => (init_http(), http_exports));
+  const { defineRoutes: defineRoutes2, idleMs: idleMs2, listen: listen2 } = await Promise.resolve().then(() => (init_http(), http_exports));
   let cleaned = false;
   const cleanup = () => {
     if (cleaned) return;
@@ -9391,6 +9398,14 @@ async function serve(ref, opts) {
     process.exit(0);
   });
   process.on("exit", cleanup);
+  if (opts.detached && IDLE_MINUTES > 0) {
+    setInterval(() => {
+      if (idleMs2() < IDLE_MINUTES * 6e4) return;
+      console.log(`[${(/* @__PURE__ */ new Date()).toISOString()}] stopping after ${IDLE_MINUTES} idle minutes`);
+      cleanup();
+      process.exit(0);
+    }, 6e4).unref();
+  }
   if (!opts.detached) {
     const parent = process.ppid;
     setInterval(() => {
@@ -9415,7 +9430,7 @@ async function serve(ref, opts) {
   if (!bound) throw new UserError(opts.port ? `port ${opts.port} is in use. Pick another with --port.` : `no free port from ${first} to ${first + 19}.`);
   const base = `http://${HOST}:${bound.port}`;
   mkdirSync5(cacheDir, { recursive: true });
-  writeFileSync5(serverFile, JSON.stringify({ pid: process.pid, port: bound.port, url: base, version: VERSION }));
+  writeFileSync5(serverFile, JSON.stringify({ pid: process.pid, port: bound.port, url: base, version: VERSION, build: BUILD }));
   return ready(await review.openReview(ref), base);
 }
 function aiLine(r) {
@@ -9538,8 +9553,8 @@ async function main() {
     return;
   }
   const existing = await runningServer();
-  if (existing && existing.version !== VERSION) {
-    say(`stopping the running ${NAME} ${existing.version} server to start ${VERSION}.`);
+  if (existing && (existing.version !== VERSION || existing.build !== BUILD)) {
+    say(existing.version !== VERSION ? `stopping the running ${NAME} ${existing.version} server to start ${VERSION}.` : `restarting the running server: ${NAME} was rebuilt since it started.`);
     await stopServer(existing);
   } else if (existing && (port === void 0 || port === existing.port)) {
     const r = ready(await api(existing.url, "/api/reviews", ref), existing.url);

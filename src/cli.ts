@@ -1,5 +1,6 @@
 // pr-xray CLI: resolve what to review, start (or reuse) the local server, print the URL, open the browser.
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +15,11 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const DIST = resolve(HERE, process.env.PR_XRAY_WEB ?? 'web')
 /** How to run this same build again: `node <absolute path of this file>`. */
 const SELF = `node ${JSON.stringify(fileURLToPath(import.meta.url))}`
+/** Changes with every rebuild of this file, even without a version bump, so a server running older code is replaced. */
+const BUILD = createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex').slice(0, 12)
 const DEFAULT_PORT = 4317
+/** A background server stops after this long without a request from the page (PR_XRAY_IDLE_MINUTES, 0 = never). */
+const IDLE_MINUTES = Number(process.env.PR_XRAY_IDLE_MINUTES ?? 120)
 const HOST = '127.0.0.1'
 
 const HELP = `${NAME} ${VERSION} — review a pull request or branch locally, with AI help from your own logged-in CLI.
@@ -26,7 +31,7 @@ Usage (inside a git repo):
   ${NAME}                      compare the current branch with the default branch
   ${NAME} --uncommitted        review uncommitted changes (staged, unstaged, new files) against the last commit
   ${NAME} --uncommitted <base> review the current branch plus uncommitted changes against <base>, e.g. main
-  ${NAME} stop                 stop a server started with --detach
+  ${NAME} stop                 stop a server started with --detach (it also stops by itself after ${IDLE_MINUTES} idle minutes)
   ${NAME} load <key> [<file>]  load the summaries and labels your AI chat wrote for a review (chat mode, see below);
                                reads <file> if given, else the answer file the chat task names
 
@@ -48,7 +53,7 @@ Data and worktrees live in ${cacheDir}. The server listens on ${HOST} only.`
 const say = (msg: string) => console.log(`${NAME}: ${msg}`)
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-interface ServerFile { pid: number; port: number; url: string; version: string }
+interface ServerFile { pid: number; port: number; url: string; version: string; build?: string }
 
 function readServerFile(): ServerFile | undefined {
   try {
@@ -155,7 +160,7 @@ async function serverModules() {
 /** Run the server in this process until SIGINT/SIGTERM. Resolves once it listens and the review is open. */
 async function serve(ref: ReviewRef, opts: { port?: number; detached: boolean }): Promise<Ready> {
   const { detectBackend, review, tidy } = await serverModules()
-  const { defineRoutes, listen } = await import('./server/http.ts')
+  const { defineRoutes, idleMs, listen } = await import('./server/http.ts')
 
   let cleaned = false
   const cleanup = () => {
@@ -166,6 +171,16 @@ async function serve(ref: ReviewRef, opts: { port?: number; detached: boolean })
   }
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { cleanup(); process.exit(0) })
   process.on('exit', cleanup)
+  if (opts.detached && IDLE_MINUTES > 0) {
+    // Nobody stops a background server by hand reliably: stop once the page has been quiet for a while.
+    // Links keep working: the next pr-xray run reopens any saved review.
+    setInterval(() => {
+      if (idleMs() < IDLE_MINUTES * 60_000) return
+      console.log(`[${new Date().toISOString()}] stopping after ${IDLE_MINUTES} idle minutes`)
+      cleanup()
+      process.exit(0)
+    }, 60_000).unref()
+  }
   if (!opts.detached) {
     // A wrapper (npx, an agent's shell) may not forward SIGTERM to us. If our parent goes away, we were orphaned: clean up and stop too.
     const parent = process.ppid
@@ -189,7 +204,7 @@ async function serve(ref: ReviewRef, opts: { port?: number; detached: boolean })
   if (!bound) throw new UserError(opts.port ? `port ${opts.port} is in use. Pick another with --port.` : `no free port from ${first} to ${first + 19}.`)
   const base = `http://${HOST}:${bound.port}`
   mkdirSync(cacheDir, { recursive: true })
-  writeFileSync(serverFile, JSON.stringify({ pid: process.pid, port: bound.port, url: base, version: VERSION } satisfies ServerFile))
+  writeFileSync(serverFile, JSON.stringify({ pid: process.pid, port: bound.port, url: base, version: VERSION, build: BUILD } satisfies ServerFile))
 
   return ready(await review.openReview(ref), base)
 }
@@ -323,8 +338,10 @@ async function main() {
 
   // Reuse a running server of the same version (one server, many reviews).
   const existing = await runningServer()
-  if (existing && existing.version !== VERSION) {
-    say(`stopping the running ${NAME} ${existing.version} server to start ${VERSION}.`)
+  if (existing && (existing.version !== VERSION || existing.build !== BUILD)) {
+    say(existing.version !== VERSION
+      ? `stopping the running ${NAME} ${existing.version} server to start ${VERSION}.`
+      : `restarting the running server: ${NAME} was rebuilt since it started.`)
     await stopServer(existing)
   } else if (existing && (port === undefined || port === existing.port)) {
     const r = ready(await api<Review>(existing.url, '/api/reviews', ref), existing.url)

@@ -67,9 +67,14 @@ async function serveStatic(dist: string, path: string, res: ServerResponse) {
   res.end(await readFile(file))
 }
 
+let lastRequest = Date.now()
+/** How long since the page last asked this server anything. */
+export const idleMs = () => Date.now() - lastRequest
+
 /** Start the server. Resolves with the bound port, or rejects (e.g. EADDRINUSE). */
 export function listen(opts: { host: string; port: number; dist: string }): Promise<{ port: number }> {
   const server = createServer(async (req, res) => {
+    lastRequest = Date.now()
     // Only answer requests addressed to this machine by name/IP (blocks DNS rebinding from websites).
     const host = (req.headers.host ?? '').replace(/:\d+$/, '')
     if (!['127.0.0.1', 'localhost', '[::1]', opts.host].includes(host)) {

@@ -103,7 +103,7 @@ node $X load <key> [answer.json]                # chat mode: load the summaries 
 | `--repo <path>` | Use another repository than the current folder |
 | `--port <n>` | Listen on this port (default 4317, or the next free one) |
 | `--no-open` | Print the URL without opening a browser |
-| `--detach` | Run in the background and exit once the page is ready (`node $X stop` ends it) |
+| `--detach` | Run in the background and exit once the page is ready. `node $X stop` ends it, and it stops by itself after 2 idle hours (`PR_XRAY_IDLE_MINUTES`, `0` = never). Old links still open on the next run. |
 | `--static out.html` | Write one self-contained HTML file with the summaries and labels, to share. Ask and Flow are off in it. |
 
 ## Requirements
