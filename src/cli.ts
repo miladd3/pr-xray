@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { resolveTarget, resolveUncommitted, UserError } from './target.ts'
+import { repoRoot, resolveTarget, resolveUncommitted, UserError } from './target.ts'
 import { cacheDir, logFile, NAME, serverFile } from './server/paths.ts'
 import type { Review, ReviewRef } from './shared/types.ts'
 
@@ -20,6 +20,7 @@ const BUILD = createHash('sha256').update(readFileSync(fileURLToPath(import.meta
 const DEFAULT_PORT = 4317
 /** A background server stops after this long without a request from the page (PR_XRAY_IDLE_MINUTES, 0 = never). */
 const IDLE_MINUTES = Number(process.env.PR_XRAY_IDLE_MINUTES ?? 120)
+const CLEAN_DAYS = 30
 const HOST = '127.0.0.1'
 
 const HELP = `${NAME} ${VERSION} — review a pull request or branch locally, with AI help from your own logged-in CLI.
@@ -32,6 +33,8 @@ Usage (inside a git repo):
   ${NAME} --uncommitted        review uncommitted changes (staged, unstaged, new files) against the last commit
   ${NAME} --uncommitted <base> review the current branch plus uncommitted changes against <base>, e.g. main
   ${NAME} stop                 stop a server started with --detach (it also stops by itself after ${IDLE_MINUTES} idle minutes)
+  ${NAME} clean                stop the server, drop reviews and AI answers unused for ${CLEAN_DAYS} days (--days <n>),
+                               PR clones, and pr-xray's git refs in the repos it reviewed. --all removes everything
   ${NAME} load <key> [<file>]  load the summaries and labels your AI chat wrote for a review (chat mode, see below);
                                reads <file> if given, else the answer file the chat task names
 
@@ -263,6 +266,8 @@ async function main() {
         port: { type: 'string' },
         'no-open': { type: 'boolean' },
         detach: { type: 'boolean' },
+        all: { type: 'boolean' },
+        days: { type: 'string' },
         uncommitted: { type: 'boolean', short: 'u' },
         static: { type: 'string' },
         version: { type: 'boolean', short: 'v' },
@@ -303,6 +308,20 @@ async function main() {
     if (!s) return say('no server running.')
     await stopServer(s)
     return say(`stopped the server on ${s.url}.`)
+  }
+  if (positionals[0] === 'clean' && positionals.length === 1) {
+    const days = v.days === undefined ? CLEAN_DAYS : Number(v.days)
+    if (!Number.isFinite(days) || days < 0) throw new UserError(`--days must be a number of days, got "${v.days}"`)
+    const s = await runningServer()
+    if (s) {
+      await stopServer(s)
+      say(`stopped the server on ${s.url}.`)
+    }
+    const { clean } = await import('./clean.ts')
+    // The repo here (or --repo) too, in case the store no longer lists it.
+    const extraRepo = await repoRoot(resolve(v.repo ?? process.cwd())).catch(() => undefined)
+    for (const line of await clean({ all: !!v.all, days, extraRepo })) say(line)
+    return
   }
   if (positionals.length > 1) throw new UserError(`expected one target, got ${positionals.length}: ${positionals.join(' ')}. See: ${NAME} --help`)
 

@@ -28,7 +28,7 @@ async function git(repo: string, args: string[], env?: Record<string, string>): 
   return r
 }
 
-async function repoRoot(dir: string): Promise<string> {
+export async function repoRoot(dir: string): Promise<string> {
   if (!existsSync(dir)) throw new UserError(`folder not found: ${dir}`)
   const r = await git(dir, ['rev-parse', '--show-toplevel'])
   if (r.code !== 0) throw new UserError(`not a git repository: ${dir}. Run pr-xray inside a git repo, or pass --repo <path>.`)

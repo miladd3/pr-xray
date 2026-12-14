@@ -17,9 +17,12 @@ interface Data {
   threads: ThreadRec[]
   flows: FlowRec[]
   refs: Record<string, ReviewRef>
+  /** When each review was last opened, and each cache entry last used: `pr-xray clean` drops old ones. */
+  seen: Record<string, string>
+  cacheAt: Record<string, string>
 }
 
-const empty = (): Data => ({ version: 1, seq: 0, cache: {}, fileState: {}, approvals: {}, threads: [], flows: [], refs: {} })
+const empty = (): Data => ({ version: 1, seq: 0, cache: {}, fileState: {}, approvals: {}, threads: [], flows: [], refs: {}, seen: {}, cacheAt: {} })
 
 function load(): Data {
   try {
@@ -51,11 +54,14 @@ const now = () => new Date().toISOString()
 const clone = <T>(v: T): T => structuredClone(v)
 
 export function cacheGet<T>(key: string): T | undefined {
-  return data.cache[key] as T | undefined
+  const v = data.cache[key] as T | undefined
+  if (v !== undefined) data.cacheAt[key] = now() // written with the next change or on exit
+  return v
 }
 
 export function cacheSet(key: string, value: unknown) {
   data.cache[key] = value
+  data.cacheAt[key] = now()
   save()
 }
 
@@ -130,7 +136,38 @@ export function saveFlow(reviewKey: string, question: string, steps: FlowStep[])
 /** Remember what a review key points at, so /review/<key> links work after a restart. */
 export function saveRef(key: string, ref: ReviewRef) {
   data.refs[key] = ref
+  data.seen[key] = now()
   save()
+}
+
+/** Every repo a saved review points at. */
+export function knownRepos(): string[] {
+  return [...new Set(Object.values(data.refs).map((r) => r.repo))]
+}
+
+/** Drop reviews not opened, and cached AI answers not used, for `days` days. Entries from before
+ *  this was tracked count as used now, so they get the full `days` from the first clean. */
+export function prune(days: number): { reviews: number; answers: number } {
+  const cutoff = new Date(Date.now() - days * 86_400_000).toISOString()
+  const stamp = now()
+  const old = new Set<string>()
+  for (const k of new Set([...Object.keys(data.refs), ...Object.keys(data.fileState), ...Object.keys(data.approvals),
+    ...data.threads.map((t) => t.reviewKey), ...data.flows.map((f) => f.reviewKey)])) {
+    if ((data.seen[k] ??= stamp) < cutoff) old.add(k)
+  }
+  for (const k of old) {
+    delete data.refs[k]; delete data.seen[k]; delete data.fileState[k]; delete data.approvals[k]
+    for (const c of Object.keys(data.cache)) if (c === `overview:${k}` || c.startsWith(`why:${k}:`)) delete data.cache[c]
+  }
+  data.threads = data.threads.filter((t) => !old.has(t.reviewKey))
+  data.flows = data.flows.filter((f) => !old.has(f.reviewKey))
+  let answers = 0
+  for (const c of Object.keys(data.cache)) {
+    if ((data.cacheAt[c] ??= stamp) < cutoff) { delete data.cache[c]; answers++ }
+  }
+  for (const c of Object.keys(data.cacheAt)) if (!(c in data.cache)) delete data.cacheAt[c]
+  flush()
+  return { reviews: old.size, answers }
 }
 
 export function getRef(key: string): ReviewRef | undefined {

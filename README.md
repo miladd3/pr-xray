@@ -94,6 +94,8 @@ node $X                                         # current branch vs the default 
 node $X --uncommitted                           # uncommitted changes (staged, unstaged, new files) vs the last commit
 node $X --uncommitted main                      # current branch + uncommitted changes vs main
 node $X load <key> [answer.json]                # chat mode: load the summaries your AI chat wrote
+node $X stop                                    # stop the background server
+node $X clean                                   # stop it and free old reviews, PR clones and pr-xray's git refs
 ```
 
 `--uncommitted` reviews a snapshot of your working tree and doesn't touch your files, index or branch. Files in `.gitignore` are left out. Run it again after more edits to get a fresh page.
@@ -144,7 +146,7 @@ Without a logged-in AI CLI, nothing is raised, so every file stays boring unless
 
 **How do I force one AI backend?** `PR_XRAY_AI=claude`, `codex`, `chat` or `none`.
 
-**Where's my data?** `~/.cache/pr-xray` (or `$XDG_CACHE_HOME/pr-xray`). Delete the folder to reset.
+**Where's my data?** `~/.cache/pr-xray` (or `$XDG_CACHE_HOME/pr-xray`). PR reviews also add `refs/pr-xray/*` to the repo. `node $X clean` stops the server, drops reviews and AI answers unused for 30 days (`--days <n>`), deletes the PR clones, and removes those refs; `clean --all` removes everything, notes and approvals included.
 
 ## Develop
 

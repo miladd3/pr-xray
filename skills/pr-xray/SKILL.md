@@ -38,7 +38,7 @@ pr-xray opens a local review page for a set of changes. The user reads the page 
 3. The page is ready when the output has a line starting with `http://127.0.0.1:`. Give the user that exact URL and tell them:
    - It runs only on their machine. pr-xray uploads nothing itself. AI help comes from their own logged-in `claude` or `codex` CLI, or, without one, from their AI chat (you).
    - They can hover a name for its label, click it to ask about it, use the Flow tab to trace what runs, and click "Why was this file changed?" above any file for a plain explanation.
-   - To stop it later, they run the command printed after `Stop it with:`. It also stops by itself after 2 idle hours.
+   - To stop it later, they run the command printed after `Stop it with:`. It also stops by itself after 2 idle hours. To free disk space and old reviews, they run the same command with `clean` instead of `stop`.
 
    If the output also has a line starting with `pr-xray: chat task:`, you aren't done yet: do step 4.
 

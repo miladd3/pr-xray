@@ -394,9 +394,9 @@ function readMany(repo, sha, paths) {
         pos = nl + 1;
         const m = header.match(/^\S+ (\w+) (\d+)$/);
         if (!m) continue;
-        const size = Number(m[2]);
-        if (m[1] === "blob") result.set(p, buf.subarray(pos, pos + size).toString("utf8"));
-        pos += size + 1;
+        const size2 = Number(m[2]);
+        if (m[1] === "blob") result.set(p, buf.subarray(pos, pos + size2).toString("utf8"));
+        pos += size2 + 1;
       }
       resolve4(result);
     });
@@ -420,7 +420,9 @@ __export(store_exports, {
   flows: () => flows,
   flush: () => flush,
   getRef: () => getRef,
+  knownRepos: () => knownRepos,
   lastApproval: () => lastApproval,
+  prune: () => prune,
   publicThreadById: () => publicThreadById,
   saveFlow: () => saveFlow,
   saveRef: () => saveRef,
@@ -451,10 +453,13 @@ function flush() {
   renameSync(tmp, storeFile);
 }
 function cacheGet(key) {
-  return data.cache[key];
+  const v = data.cache[key];
+  if (v !== void 0) data.cacheAt[key] = now();
+  return v;
 }
 function cacheSet(key, value) {
   data.cache[key] = value;
+  data.cacheAt[key] = now();
   save();
 }
 function fileStates(reviewKey) {
@@ -512,7 +517,44 @@ function saveFlow(reviewKey, question, steps) {
 }
 function saveRef(key, ref) {
   data.refs[key] = ref;
+  data.seen[key] = now();
   save();
+}
+function knownRepos() {
+  return [...new Set(Object.values(data.refs).map((r) => r.repo))];
+}
+function prune(days) {
+  const cutoff = new Date(Date.now() - days * 864e5).toISOString();
+  const stamp = now();
+  const old = /* @__PURE__ */ new Set();
+  for (const k of /* @__PURE__ */ new Set([
+    ...Object.keys(data.refs),
+    ...Object.keys(data.fileState),
+    ...Object.keys(data.approvals),
+    ...data.threads.map((t) => t.reviewKey),
+    ...data.flows.map((f) => f.reviewKey)
+  ])) {
+    if ((data.seen[k] ??= stamp) < cutoff) old.add(k);
+  }
+  for (const k of old) {
+    delete data.refs[k];
+    delete data.seen[k];
+    delete data.fileState[k];
+    delete data.approvals[k];
+    for (const c of Object.keys(data.cache)) if (c === `overview:${k}` || c.startsWith(`why:${k}:`)) delete data.cache[c];
+  }
+  data.threads = data.threads.filter((t) => !old.has(t.reviewKey));
+  data.flows = data.flows.filter((f) => !old.has(f.reviewKey));
+  let answers = 0;
+  for (const c of Object.keys(data.cache)) {
+    if ((data.cacheAt[c] ??= stamp) < cutoff) {
+      delete data.cache[c];
+      answers++;
+    }
+  }
+  for (const c of Object.keys(data.cacheAt)) if (!(c in data.cache)) delete data.cacheAt[c];
+  flush();
+  return { reviews: old.size, answers };
 }
 function getRef(key) {
   return data.refs[key];
@@ -522,7 +564,7 @@ var init_store = __esm({
   "src/server/store.ts"() {
     "use strict";
     init_paths();
-    empty = () => ({ version: 1, seq: 0, cache: {}, fileState: {}, approvals: {}, threads: [], flows: [], refs: {} });
+    empty = () => ({ version: 1, seq: 0, cache: {}, fileState: {}, approvals: {}, threads: [], flows: [], refs: {}, seen: {}, cacheAt: {} });
     data = load();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     clone = (v) => structuredClone(v);
@@ -9010,16 +9052,84 @@ var init_http = __esm({
   }
 });
 
+// src/clean.ts
+var clean_exports = {};
+__export(clean_exports, {
+  clean: () => clean
+});
+import { execFileSync as execFileSync2 } from "node:child_process";
+import { existsSync as existsSync4, readdirSync, rmSync as rmSync4, statSync as statSync2, truncateSync } from "node:fs";
+import { join as join6 } from "node:path";
+function size(path) {
+  try {
+    const s = statSync2(path);
+    if (!s.isDirectory()) return s.size;
+    return readdirSync(path).reduce((n, f) => n + size(join6(path, f)), 0);
+  } catch {
+    return 0;
+  }
+}
+function cleanRepo(repo) {
+  if (!existsSync4(repo)) return 0;
+  try {
+    const refs = git3(repo, ["for-each-ref", "--format=%(refname)", "refs/pr-xray/"]).split("\n").filter(Boolean);
+    for (const r of refs) git3(repo, ["update-ref", "-d", r]);
+    git3(repo, ["worktree", "prune"]);
+    return refs.length;
+  } catch {
+    return 0;
+  }
+}
+async function clean(opts) {
+  const out = [];
+  const store = await Promise.resolve().then(() => (init_store(), store_exports));
+  const repos = new Set(store.knownRepos());
+  if (opts.extraRepo) repos.add(opts.extraRepo);
+  let refs = 0;
+  const touched = [];
+  for (const repo of repos) {
+    if (repo.startsWith(reposDir)) continue;
+    const n = cleanRepo(repo);
+    if (n) {
+      refs += n;
+      touched.push(repo);
+    }
+  }
+  if (refs) out.push(`removed ${refs} pr-xray git ref${refs === 1 ? "" : "s"} from ${touched.join(", ")}`);
+  if (opts.all) {
+    const bytes = size(cacheDir);
+    rmSync4(cacheDir, { recursive: true, force: true });
+    out.push(`removed ${cacheDir} (${mb(bytes)}): every saved review, note, approval and PR clone`);
+    return out;
+  }
+  const { reviews, answers } = store.prune(opts.days);
+  out.push(`dropped ${reviews} review${reviews === 1 ? "" : "s"} and ${answers} cached AI answer${answers === 1 ? "" : "s"} unused for ${opts.days} days`);
+  const clones = size(reposDir);
+  if (clones) out.push(`removed the PR clones (${mb(clones)}); a PR link clones again when you open it`);
+  for (const dir of [reposDir, handoffDir, worktreesDir]) rmSync4(dir, { recursive: true, force: true });
+  if (existsSync4(logFile)) truncateSync(logFile);
+  return out;
+}
+var git3, mb;
+var init_clean = __esm({
+  "src/clean.ts"() {
+    "use strict";
+    init_paths();
+    git3 = (repo, args) => execFileSync2("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
+  }
+});
+
 // src/static.ts
 var static_exports = {};
 __export(static_exports, {
   writeStatic: () => writeStatic
 });
 import { readFileSync as readFileSync4, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 function inlineUi(dist) {
-  let html = readFileSync4(join6(dist, "index.html"), "utf8");
-  const asset = (p) => join6(dist, p.replace(/^\//, ""));
+  let html = readFileSync4(join7(dist, "index.html"), "utf8");
+  const asset = (p) => join7(dist, p.replace(/^\//, ""));
   html = html.replace(/<link rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/g, (_, href) => {
     const css = readFileSync4(asset(href), "utf8").replace(/url\((\/assets\/[^)]+)\)/g, (_m, u) => {
       const ext = u.split(".").pop();
@@ -9069,8 +9179,8 @@ var init_static = __esm({
 // src/cli.ts
 import { spawn as spawn3 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync4, mkdirSync as mkdirSync5, openSync, readFileSync as readFileSync5, rmSync as rmSync4, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname2, join as join7, resolve as resolve3 } from "node:path";
+import { existsSync as existsSync5, mkdirSync as mkdirSync5, openSync, readFileSync as readFileSync5, rmSync as rmSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { dirname as dirname2, join as join8, resolve as resolve3 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -9268,6 +9378,7 @@ var SELF = `node ${JSON.stringify(fileURLToPath(import.meta.url))}`;
 var BUILD = createHash2("sha256").update(readFileSync5(fileURLToPath(import.meta.url))).digest("hex").slice(0, 12);
 var DEFAULT_PORT = 4317;
 var IDLE_MINUTES = Number(process.env.PR_XRAY_IDLE_MINUTES ?? 120);
+var CLEAN_DAYS = 30;
 var HOST = "127.0.0.1";
 var HELP = `${NAME} ${VERSION} \u2014 review a pull request or branch locally, with AI help from your own logged-in CLI.
 
@@ -9279,6 +9390,8 @@ Usage (inside a git repo):
   ${NAME} --uncommitted        review uncommitted changes (staged, unstaged, new files) against the last commit
   ${NAME} --uncommitted <base> review the current branch plus uncommitted changes against <base>, e.g. main
   ${NAME} stop                 stop a server started with --detach (it also stops by itself after ${IDLE_MINUTES} idle minutes)
+  ${NAME} clean                stop the server, drop reviews and AI answers unused for ${CLEAN_DAYS} days (--days <n>),
+                               PR clones, and pr-xray's git refs in the repos it reviewed. --all removes everything
   ${NAME} load <key> [<file>]  load the summaries and labels your AI chat wrote for a review (chat mode, see below);
                                reads <file> if given, else the answer file the chat task names
 
@@ -9391,7 +9504,7 @@ async function serve(ref, opts) {
     if (cleaned) return;
     cleaned = true;
     tidy();
-    if (readServerFile()?.pid === process.pid) rmSync4(serverFile, { force: true });
+    if (readServerFile()?.pid === process.pid) rmSync5(serverFile, { force: true });
   };
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => {
     cleanup();
@@ -9485,6 +9598,8 @@ async function main() {
         port: { type: "string" },
         "no-open": { type: "boolean" },
         detach: { type: "boolean" },
+        all: { type: "boolean" },
+        days: { type: "string" },
         uncommitted: { type: "boolean", short: "u" },
         static: { type: "string" },
         version: { type: "boolean", short: "v" },
@@ -9501,7 +9616,7 @@ async function main() {
   const { values: v, positionals } = parsed;
   if (v.help) return console.log(HELP);
   if (v.version) return console.log(VERSION);
-  if (!existsSync4(join7(DIST, "index.html"))) throw new UserError(`the web UI is missing from this install (${DIST}). Reinstall ${NAME}.`);
+  if (!existsSync5(join8(DIST, "index.html"))) throw new UserError(`the web UI is missing from this install (${DIST}). Reinstall ${NAME}.`);
   if (v.__serve) {
     const { ref: ref2, port: port2 } = JSON.parse(v.__serve);
     try {
@@ -9523,6 +9638,19 @@ async function main() {
     if (!s) return say("no server running.");
     await stopServer(s);
     return say(`stopped the server on ${s.url}.`);
+  }
+  if (positionals[0] === "clean" && positionals.length === 1) {
+    const days = v.days === void 0 ? CLEAN_DAYS : Number(v.days);
+    if (!Number.isFinite(days) || days < 0) throw new UserError(`--days must be a number of days, got "${v.days}"`);
+    const s = await runningServer();
+    if (s) {
+      await stopServer(s);
+      say(`stopped the server on ${s.url}.`);
+    }
+    const { clean: clean2 } = await Promise.resolve().then(() => (init_clean(), clean_exports));
+    const extraRepo = await repoRoot(resolve3(v.repo ?? process.cwd())).catch(() => void 0);
+    for (const line of await clean2({ all: !!v.all, days, extraRepo })) say(line);
+    return;
   }
   if (positionals.length > 1) throw new UserError(`expected one target, got ${positionals.length}: ${positionals.join(" ")}. See: ${NAME} --help`);
   let port;
