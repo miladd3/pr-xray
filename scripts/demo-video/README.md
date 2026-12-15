@@ -45,6 +45,7 @@ There is nothing to install. Don't add ffmpeg or npm packages for this.
 7. **Update the main `README.md`** if the features shown changed: the GIF's alt text.
 
 8. **Tell the user about the inline player.** If the README plays the video from a `github.com/user-attachments` link, that copy is still the old one. Only the user can replace it, by dragging the new `docs/demo.mp4` into the README editor on github.com.
+9. **Check the website.** `docs/index.html` is the landing page on GitHub Pages and plays `docs/demo.mp4`. Its preview pictures, `docs/site/poster.jpg` (second 17.5) and `docs/site/og.jpg` (second 4.45), are frames from the video, so replace them if those screens changed. Its length is in the text too ("35 seconds").
 
 Don't commit unless the user asks.
 

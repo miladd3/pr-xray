@@ -6,6 +6,8 @@ Review a GitHub PR, a branch, or your uncommitted changes in a local page: impor
 
 ![pr-xray demo: important files first, why a file changed, hover a name for its meaning, ask about it, and trace a checked runtime flow](docs/demo.gif)
 
+**[See it in action on the website](https://miladd3.github.io/pr-xray/)**, with the full demo video and a live hover example.
+
 ## Quick start
 
 You need [Node.js 20+](https://nodejs.org) and git. Install the skill for your agents:
