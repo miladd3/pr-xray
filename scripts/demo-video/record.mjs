@@ -1,6 +1,7 @@
 // Records docs/demo.mp4 and docs/demo.gif from the real app. macOS only. Guide: README.md in this folder.
 //   node scripts/demo-video/record.mjs                  full render, writes docs/demo.mp4 and docs/demo.gif
 //   node scripts/demo-video/record.mjs --stills 8,13,22 only these seconds, writes .demo/video/grid.png
+//   add --keep to leave the frames in .demo/video/frames, e.g. to try other GIF settings
 //   add --fresh to ask the AI again instead of reusing .demo/video/answers.json
 import http from 'node:http'
 import fs from 'node:fs'
@@ -127,6 +128,7 @@ fs.rmSync(out, { recursive: true, force: true })
 fs.mkdirSync(out)
 const fps = stills ? 20 : FPS
 const total = Math.round((await run('DUR')) * fps)
+const gifRange = await run('GIF')
 let saved = 0
 for (let f = 0; f < total; f++) {
   const t = f / fps
@@ -148,13 +150,13 @@ if (stills) {
   console.log('Wrote ' + join(WORK, 'grid.png'))
 } else {
   const enc = tool('encode')
-  // mp4: fps, bitrate. gif: source fps, keep every nth frame, width, how much colour change to ignore.
+  // mp4: fps, bitrate. gif: source fps, keep every nth frame, width, how much colour change to ignore, start and end second.
   execFileSync(enc, ['mp4', out, join(WORK, 'demo.mp4'), String(FPS), '2000000'], { stdio: 'inherit' })
-  execFileSync(enc, ['gif', out, join(WORK, 'demo.gif'), String(FPS), '5', '840', '9'], { stdio: 'inherit' })
+  execFileSync(enc, ['gif', out, join(WORK, 'demo.gif'), String(FPS), '6', '800', '9', ...gifRange.map(String)], { stdio: 'inherit' })
   for (const f of ['demo.mp4', 'demo.gif']) {
     fs.copyFileSync(join(WORK, f), join(ROOT, 'docs', f))
     console.log(`Wrote docs/${f}: ${(fs.statSync(join(WORK, f)).size / 1e6).toFixed(1)} MB`)
   }
-  fs.rmSync(out, { recursive: true, force: true })
+  if (!args.includes('--keep')) fs.rmSync(out, { recursive: true, force: true })
 }
 process.exit(0)

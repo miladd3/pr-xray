@@ -9,6 +9,7 @@ const R=(e,pad=0)=>{const r=e.getBoundingClientRect();return{x:r.x-pad,y:r.y-pad
 // ---------- timeline ----------
 const T={app:4.9, side:6.9, boring:8.9, why:10.9, hov:15.6, ask:18.4, flow:23.0, end:31.4}
 window.DUR=35.2
+window.GIF=[T.app+.9,T.end] // the GIF shows only the app: no intro, no end card
 const cams=[], curs=[], spots=[], clicks=[]
 const caps=[
  [T.side+.1,T.boring-.15,'Important code first.','Auth, money, data, public APIs.'],

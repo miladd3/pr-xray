@@ -40,9 +40,9 @@ There is nothing to install. Don't add ffmpeg or npm packages for this.
 
    This replaces `docs/demo.mp4` and `docs/demo.gif`.
 
-6. **Check the result.** Open the MP4 for the user. Keep it under 10 MB, GitHub's upload limit for videos on free accounts, and the GIF at about 10 MB.
+6. **Check the result.** Open the MP4 for the user. Keep it under 10 MB, GitHub's upload limit for videos on free accounts, and the GIF at about 5 MB so the README loads fast. The GIF shows only the app part; `GIF` in `stage.js` sets where it starts and ends.
 
-7. **Update the main `README.md`** if the length or the features shown changed: the GIF's alt text and the "35 seconds" link.
+7. **Update the main `README.md`** if the features shown changed: the GIF's alt text.
 
 8. **Tell the user about the inline player.** If the README plays the video from a `github.com/user-attachments` link, that copy is still the old one. Only the user can replace it, by dragging the new `docs/demo.mp4` into the README editor on github.com.
 
@@ -94,7 +94,7 @@ To change the questions, edit `QUESTION` in `record.mjs` **and** the typed text 
 - [ ] No caption covers what the scene is about
 - [ ] The pointer is on the thing being clicked
 - [ ] No loading text, empty panel or leftover hover card
-- [ ] Text in each zoomed scene is easy to read at GIF size (840 px wide)
+- [ ] Text in each zoomed scene is easy to read at GIF size (800 px wide)
 - [ ] The AI answers fit the captions. If not, run with `--fresh`, or delete `.demo/video` to redo the summaries too.
 - [ ] Captions are true for what is on screen
 
@@ -103,7 +103,7 @@ To change the questions, edit `QUESTION` in `record.mjs` **and** the typed text 
 - Show the real app. Don't fake screens or rewrite the AI's answers. Shortening the wait for them is fine.
 - Keep holds still. A camera that drifts slowly makes the GIF much bigger.
 - Use the app's own colors, fonts and sharp corners in captions. They are copied into `stage.html` from `web/src/assets/tokens.css`, so update them if the theme changes.
-- GIF too big? Change the last line of `gif` settings in `record.mjs`: fewer frames first, then a smaller width. Raising the last number above about 12 leaves ghost lines.
+- GIF too big? Change the `gif` settings in `record.mjs`: fewer frames first, then a smaller width. Raising the colour number (9) above about 12 leaves ghost lines.
 
 ## Files
 

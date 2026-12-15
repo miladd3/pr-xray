@@ -1,5 +1,5 @@
 import Foundation;import ImageIO;import CoreGraphics;import AVFoundation
-// enc mp4 dir out fps bitrate | enc gif dir out fps step width tol
+// enc mp4 dir out fps bitrate | enc gif dir out fps step width tol startSec endSec
 let a=CommandLine.arguments
 let files=try! FileManager.default.contentsOfDirectory(atPath:a[2]).filter{$0.hasSuffix(".png")}.sorted().map{a[2]+"/"+$0}
 func img(_ f:String)->CGImage{let s=CGImageSourceCreateWithURL(URL(fileURLWithPath:f) as CFURL,nil)!;return CGImageSourceCreateImageAtIndex(s,0,nil)!}
@@ -21,7 +21,7 @@ if a[1]=="mp4"{
  i.markAsFinished();let g=DispatchSemaphore(value:0);w.finishWriting{g.signal()};g.wait();if w.status != .completed{print("mp4 failed",w.error as Any);exit(1)}
 }else{
  let step=Int(a[5])!,W=Int(a[6])!,H=W*9/16,tol=Int(a[7])!,N=W*H
- let sel=stride(from:0,to:files.count,by:step).map{files[$0]}
+ let sel=stride(from:Int(Double(a[8])!*Double(fps)),to:min(files.count,Int(Double(a[9])!*Double(fps))),by:step).map{files[$0]}
  func px(_ f:String)->[UInt8]{var b=[UInt8](repeating:0,count:N*4);b.withUnsafeMutableBytes{p in let c=CGContext(data:p.baseAddress,width:W,height:H,bitsPerComponent:8,bytesPerRow:W*4,space:cs,bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!;c.interpolationQuality = .high;c.draw(img(f),in:CGRect(x:0,y:0,width:W,height:H))};return b}
  // global palette: median cut over a 5-bit histogram
  var hist=[Int](repeating:0,count:32768),sum=[[Int]](repeating:[0,0,0],count:32768)
