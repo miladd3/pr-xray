@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pr-xray: see the code that matters in AI-written pull requests</title>
+<meta name="description" content="Review AI-written pull requests in a local page: important code in full, boring code in one line, and every name explained on hover. Free and open source.">
+<link rel="canonical" href="https://miladd3.github.io/pr-xray/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://miladd3.github.io/pr-xray/">
+<meta property="og:title" content="pr-xray: see the code that matters">
+<meta property="og:description" content="AI writes 600-line pull requests. pr-xray shows you the code that matters.">
+<meta property="og:image" content="https://miladd3.github.io/pr-xray/site/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%232b3fcf'/%3E%3Cpath d='M9 8l14 16M23 8L9 24' stroke='white' stroke-width='5'/%3E%3C/svg%3E">
+<link rel="preload" href="site/atkinson-hyperlegible-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:Mono;src:url(site/atkinson-hyperlegible-mono-latin-wght-normal.woff2);font-weight:200 800;font-display:swap}
+@font-face{font-family:Next;src:url(site/atkinson-hyperlegible-next-latin-wght-normal.woff2);font-weight:200 800;font-display:swap}
+:root{color-scheme:light dark;--bg:#fff;--soft:#f1f2f4;--line:#d3d6dc;--text:#15171b;--muted:#555b65;--blue:#2b3fcf;--link:#2b3fcf;--ok:#1f8a4c;--add:#e6f5ea;--key:#a1286a;--str:#1a7a45;--num:#b55a00;--ink:#101215;--pad:clamp(20px,5vw,72px)}
+@media(prefers-color-scheme:dark){:root{--bg:#15171b;--soft:#1f2227;--line:#353a42;--text:#eceef1;--muted:#a2a8b1;--blue:#4057e6;--link:#9fadff;--ok:#5cc98a;--add:#16291c;--key:#f08bc0;--str:#8fd6a6;--num:#f5b97a}}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{font:18px/1.6 Next,system-ui,sans-serif;color:var(--text);background:var(--bg)}
+a{color:var(--link);text-underline-offset:3px}
+:focus-visible{outline:3px solid #8b9cff;outline-offset:3px}
+h1,h2{font-family:Mono,monospace;font-weight:750;letter-spacing:-.04em;text-wrap:balance}
+h2{font-size:clamp(30px,4.2vw,52px);line-height:1.1}
+code,pre{font-family:Mono,monospace}
+.wrap{max-width:1280px;margin:auto;padding:0 var(--pad)}
+section{padding:clamp(64px,9vw,120px) 0}
+.lead{color:var(--muted);max-width:58ch;margin-top:18px;text-wrap:pretty}
+
+/* hero */
+.hero{position:relative;background:var(--ink);color:#fff;overflow:hidden;min-height:min(100svh,900px);display:flex;flex-direction:column;--x:100%;padding:0}
+.hero nav{position:relative;z-index:3;display:flex;align-items:center;gap:24px;background:var(--ink);padding:18px var(--pad);font:600 16px Mono,monospace}
+.hero nav a{color:#fff;text-decoration:none;background:var(--ink);padding:4px 6px}.hero nav a:hover{text-decoration:underline}
+.logo{display:flex;align-items:center;gap:10px;margin-right:auto;font-weight:750;font-size:19px}
+.logo b{display:grid;place-items:center;width:30px;height:30px;background:#fff;color:#15171b}
+.film{position:absolute;inset:0;font:500 14px/24px Mono,monospace;user-select:none;pointer-events:none}
+.film>div{position:absolute;inset:0;overflow:hidden;display:grid;grid-template-columns:repeat(3,1fr);gap:0 14px;background:var(--ink)}
+.film p{height:24px;overflow:hidden;white-space:pre;padding-left:10px;color:#7f8590}
+.film .a{color:#7fcf9a;background:#14221a}.film .d{color:#e08d83;background:#271816}
+.xr{clip-path:inset(0 calc(100% - var(--x)) 0 0)}
+.xr i{display:block;height:6px;margin-top:9px;background:#20242a}
+.film .hot{background:#4057e6;color:#fff;font-weight:700}
+.beam{position:absolute;top:0;bottom:0;left:var(--x);width:6px;margin-left:-3px;background:#fff;box-shadow:0 0 0 5px #4057e6;pointer-events:none}
+.pitch{position:relative;z-index:2;margin:auto 0;padding:24px var(--pad) 56px;pointer-events:none}
+.pitch>*{pointer-events:auto}
+h1 span{display:block;width:fit-content;font-size:clamp(22px,6.6vw,92px);line-height:1;padding:.16em .26em .24em}
+h1 .w{background:#fff;color:#15171b}h1 .b{background:#2b3fcf}
+.pitch>p{background:var(--ink);width:fit-content;max-width:54ch;padding:14px 16px 14px 0;margin-top:20px;font-size:clamp(17px,1.5vw,21px);text-wrap:pretty}
+.cmd{display:flex;width:fit-content;max-width:100%;margin-top:14px;background:#fff;color:#15171b;font:600 clamp(14px,1.5vw,20px) Mono,monospace}
+.cmd code{padding:17px 20px;overflow-x:auto;white-space:nowrap}
+.cmd button{font:inherit;border:0;background:#2b3fcf;color:#fff;padding:0 20px;min-width:104px;cursor:pointer}
+.cmd button:hover{background:#15171b}
+.scrub{position:absolute;z-index:3;left:0;right:0;bottom:0;width:100%;height:44px;margin:0;opacity:0;cursor:ew-resize}
+.scrub:focus-visible~.beam{box-shadow:0 0 0 5px #4057e6,0 0 0 9px #fff}
+
+video{display:block;width:100%;aspect-ratio:16/9;margin-top:40px;background:var(--ink);border:1px solid var(--line)}
+.two{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:clamp(32px,5vw,80px);align-items:start}
+
+/* hover demo */
+.code{position:relative;border:1px solid var(--line)}
+.code header{display:flex;justify-content:space-between;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line);font:600 15px Mono,monospace}
+.code header span{color:#c4352a}@media(prefers-color-scheme:dark){.code header span{color:#ff7a6b}}
+.code pre{overflow-x:auto;padding:14px 0;font-size:clamp(13px,1.15vw,15.5px);line-height:1.75}
+.code pre div{padding:0 18px;width:max-content;min-width:100%}
+.code .a{background:var(--add)}
+.k{color:var(--key)}.s{color:var(--str)}.n{color:var(--num)}
+.sym{font:inherit;color:var(--link);background:none;border:0;padding:0;line-height:1.3;cursor:help;text-decoration:underline;text-underline-offset:4px}
+.sym[aria-expanded=true]{background:var(--blue);color:#fff}
+.card{position:absolute;z-index:2;width:min(340px,calc(100% - 24px));background:var(--blue);color:#fff;padding:14px 18px 16px;font-size:16px;line-height:1.45;pointer-events:none}
+.card b{font:750 20px Mono,monospace;margin-right:8px}.card code{font-size:14px;color:#dfe4ff}.card p{margin-top:6px}
+
+/* flow */
+.flow{background:var(--soft)}
+.ask{font:600 clamp(17px,2vw,24px)/1.4 Mono,monospace;border-left:4px solid var(--blue);padding-left:18px;margin:36px 0 12px}
+.steps{list-style:none;padding:0;columns:2;column-gap:clamp(32px,5vw,80px)}
+.steps li{break-inside:avoid;display:grid;grid-template-columns:34px 1fr 24px;gap:14px;padding:16px 0;border-bottom:1px solid var(--line);line-height:1.45}
+.steps b{font:700 15px/28px Mono,monospace;width:28px;height:28px;text-align:center;border:1px solid var(--text)}
+.steps code{display:block;color:var(--muted);font-size:14px;margin-top:3px}.steps i{font-style:normal;color:var(--ok);font-weight:800}
+
+dl{margin-top:8px}dl div{padding:22px 0;border-bottom:1px solid var(--line)}dl div:first-child{padding-top:0}
+dt{font:700 20px/1.35 Mono,monospace;letter-spacing:-.02em}dd{margin:6px 0 0;color:var(--muted);max-width:62ch}
+.start{background:#2b3fcf;color:#fff}.start a{color:#fff}.start .lead{color:#fff}
+.start .cmd button{background:#15171b}.start .cmd button:hover{background:#000}
+.say{background:#15171b;padding:22px 24px;overflow-x:auto;font-size:clamp(13px,1.3vw,17px);line-height:1.9;margin-top:36px;color:#fff}
+footer{background:#15171b;color:#c9cdd4;padding:28px 0;font-size:16px}footer .wrap{display:flex;flex-wrap:wrap;gap:8px 28px}footer a{color:#fff}footer span{margin-right:auto}
+@media(max-width:480px){.cmd{font-size:13px}.cmd code{padding:16px 10px}.cmd button{min-width:0;padding:0 12px}}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}.steps{columns:1}.film>div{grid-template-columns:1fr}.film p:nth-child(n){font-size:12px}.film section+section{display:none}.hero nav{gap:8px;font-size:15px}.hero nav .opt{display:none}}
+.film section{padding:0;min-width:0}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="hero" id="hero">
+  <div class="film" aria-hidden="true"><div class="raw"></div><div class="xr"></div></div>
+  <nav aria-label="Main"><a class="logo" href="#hero"><b aria-hidden="true">X</b>pr-xray</a><a class="opt" href="#demo">Demo</a><a href="#install">Install</a><a href="https://github.com/miladd3/pr-xray">GitHub</a></nav>
+  <main class="pitch">
+    <h1><span class="w">AI wrote 600 lines.</span><span class="b">See what matters.</span></h1>
+    <p>pr-xray opens a pull request in a local page. Important code is shown in full, boring code in one line, and every name is explained on hover.</p>
+    <div class="cmd"><code>npx skills add miladd3/pr-xray</code><button type="button" data-copy="npx skills add miladd3/pr-xray">Copy</button></div>
+  </main>
+  <input class="scrub" type="range" min="0" max="100" value="62" aria-label="Move the x-ray beam across the code">
+  <div class="beam" aria-hidden="true"></div>
+</div>
+
+<section id="demo"><div class="wrap">
+  <h2>It caught what the commit message left out</h2>
+  <p class="lead">This demo change says it retries failed payments. It also keeps login sessions alive longer, and never mentions it. Watch pr-xray find it in 35 seconds.</p>
+  <video src="demo.mp4" poster="site/poster.jpg" muted loop playsinline controls preload="none" aria-label="Demo of pr-xray reviewing a pull request. No sound."></video>
+</div></section>
+
+<section style="padding-top:0"><div class="wrap two">
+  <div><h2>Hover any underlined name</h2>
+  <p class="lead">Each one gets a one-word label and one plain sentence. Try it here: these are the labels pr-xray wrote for this file.</p>
+  <p class="lead">In the app you can click a name and ask about it. Your question goes out with its code, its callers and the diff, and the answer is saved as a review note.</p></div>
+  <div class="code"><header>src/billing/charge.ts <span>Important</span></header><pre tabindex="0" aria-label="Code sample"><div class="a"><span class="k">export</span> <span class="k">async</span> <span class="k">function</span> <button type="button" class="sym">chargeCard</button>(</div><div class="a">  req: <button type="button" class="sym">PaymentRequest</button>,</div><div class="a">  policy: <button type="button" class="sym">RetryPolicy</button> = <button type="button" class="sym">DEFAULT_RETRY</button>,</div><div class="a">): Promise&lt;<button type="button" class="sym">PaymentResult</button>&gt; {</div><div class="a">  <span class="k">const</span> idempotencyKey = req.idempotencyKey ?? <span class="s">`charge-${req.orderId}`</span></div><div class="a">  <span class="k">let</span> attempt = <span class="n">0</span></div><div class="a">  <span class="k">while</span> (<span class="k">true</span>) {</div><div class="a">    attempt++</div><div class="a">    <span class="k">try</span> {</div><div class="a">      <span class="k">const</span> charge = <span class="k">await</span> <button type="button" class="sym">createStripeCharge</button>({ ...req, idempotencyKey })</div><div class="a">      <span class="k">return</span> { ok: <span class="k">true</span>, chargeId: charge.id, retryCount: attempt - <span class="n">1</span> }</div><div class="a">    } <span class="k">catch</span> (err) {</div><div class="a">      <span class="k">if</span> (<button type="button" class="sym" data-main>shouldRetry</button>(err, attempt, policy)) {</div><div class="a">        <span class="k">await</span> <button type="button" class="sym">sleep</button>(<button type="button" class="sym">backoffDelay</button>(attempt, policy))</div><div class="a">        <span class="k">continue</span></div><div class="a">      }</div><div class="a">      <span class="k">if</span> (err <span class="k">instanceof</span> GatewayError) {</div><div class="a">        <span class="k">return</span> { ok: false, error: err.message, retryCount: attempt - <span class="n">1</span> }</div><div class="a">      }</div><div class="a">      <span class="k">throw</span> err</div><div class="a">    }</div><div class="a">  }</div><div class="a">}</div></pre><div class="card" id="card" role="status" hidden></div></div>
+</div></section>
+
+<section class="flow"><div class="wrap">
+  <h2>Ask what really runs</h2>
+  <p class="lead">You get a numbered path through the code. pr-xray checks that each function exists and is called by an earlier step. Steps it can't check are flagged, not hidden.</p>
+  <p class="ask">What runs when checkout is submitted?</p>
+  <ol class="steps"><li><b>1</b><span>Checkout request enters the handler with cart, card token and session token.<code>handleCheckout in routes.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
+<li><b>2</b><span>Validates the session token and extends session expiry by 5 minutes.<code>requireSession in session.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
+<li><b>3</b><span>Looks up the session; rejects missing or expired tokens.<code>getSession in session.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
+<li><b>4</b><span>Back in handler, calls checkout submission with cart and card token.<code>handleCheckout in routes.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
+<li><b>5</b><span>Computes total, rejects empty cart, then calls chargeCard.<code>submitCheckout in checkout.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
+<li><b>6</b><span>Sums item price times quantity to get the amount in cents.<code>cartTotal in checkout.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
+<li><b>7</b><span>Sets idempotency key from orderId and loops up to 3 charge attempts.<code>chargeCard in charge.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
+<li><b>8</b><span>Posts the charge to Stripe with Idempotency-Key header; throws GatewayError on non-OK.<code>createStripeCharge in stripe.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
+<li><b>9</b><span>On error, retries only for 502/503/504 while attempts remain.<code>shouldRetry in retry.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
+<li><b>10</b><span>Waits exponential backoff plus jitter, then loops; success returns retryCount to handler.<code>backoffDelay in retry.ts</code></span><i role="img" aria-label="Checked">✓</i></li></ol>
+</div></section>
+
+<section><div class="wrap two">
+  <h2>You stay the reviewer</h2>
+  <dl>
+    <div><dt>Important or boring</dt><dd>An AI check marks a file important when it touches money, auth, data or a public API. You can switch any file yourself, or pin paths with a rule.</dd></div>
+    <div><dt>Why this file?</dt><dd>Every changed file can explain, in simple words, what it does for the change and what would be missing without it.</dd></div>
+    <div><dt>On your machine</dt><dd>The page runs on 127.0.0.1 and there is no pr-xray service. AI requests go through your own Claude Code or Codex login.</dd></div>
+    <div><dt>No extra bill</dt><dd>pr-xray is free and open source. The AI features count toward the plan you already have. With GitHub Copilot in VS Code, it works through the chat.</dd></div>
+    <div><dt>Languages</dt><dd>Labels and flow checks work for TypeScript, JavaScript, Python and Rust. Other files still get a diff and a summary.</dd></div>
+  </dl>
+</div></section>
+
+<section class="start" id="install"><div class="wrap">
+  <h2>Review your next pull request with it</h2>
+  <p class="lead">You need Node.js 20 or newer and git. This installs the skill for Claude Code, Codex, Cursor, GitHub Copilot and other agents it finds.</p>
+  <div class="cmd" style="margin-top:28px"><code>npx skills add miladd3/pr-xray</code><button type="button" data-copy="npx skills add miladd3/pr-xray">Copy</button></div>
+  <p class="lead">Then tell your agent what to review:</p>
+  <pre class="say" style="margin-top:16px" tabindex="0" aria-label="Example prompts">/pr-xray I want to merge this https://github.com/acme/shop/pull/42
+/pr-xray on my uncommitted changes
+/pr-xray compare feature/retry with main</pre>
+  <p class="lead"><a href="https://github.com/miladd3/pr-xray#quick-start">Other ways to install</a>, or <a href="https://github.com/miladd3/pr-xray#use-it-without-an-agent">use it without an agent</a>.</p>
+</div></section>
+<footer><div class="wrap"><span>pr-xray, MIT license</span><a href="https://github.com/miladd3/pr-xray">GitHub</a><a href="https://github.com/miladd3/pr-xray/issues">Report a problem</a></div></footer>
+
+<script type="text/plain" id="diff">diff --git a/src/auth/session.ts b/src/auth/session.ts
+@@ -11,5 +11,7 @@ export function getSession(token: string): Session | undefined {
+ export function requireSession(token: string | undefined): Session {
+   const s = token ? getSession(token) : undefined
+   if (!s) throw new Error('unauthorized')
++  // keep long checkouts alive while payment retries run
++  s.expiresAt = Math.max(s.expiresAt, Date.now() + 5 * 60_000)
+   return s
+ }
+diff --git a/src/billing/__tests__/charge.test.ts b/src/billing/__tests__/charge.test.ts
+@@ -1,6 +1,26 @@
+ import { chargeCard } from '../charge'
++import { GatewayError } from '../stripe'
++import * as stripe from '../stripe'
++
++const req = { orderId: 'o1', amountCents: 100, currency: 'eur', cardToken: 'tok' }
+ 
+ test('charges a card', async () => {
+-  const r = await chargeCard({ orderId: 'o1', amountCents: 100, currency: 'eur', cardToken: 'tok' })
++  const r = await chargeCard(req)
+   expect(r.ok).toBe(true)
+ })
++
++test('retries on 502 then succeeds', async () => {
++  const spy = jest.spyOn(stripe, 'createStripeCharge')
++    .mockRejectedValueOnce(new GatewayError(502, 'bad gateway'))
++    .mockResolvedValueOnce({ id: 'ch_1' })
++  const r = await chargeCard(req, { maxAttempts: 3, baseDelayMs: 0, retryOn: [502] })
++  expect(r).toEqual({ ok: true, chargeId: 'ch_1', retryCount: 1 })
++  expect(spy).toHaveBeenCalledTimes(2)
++})
++
++test('gives up after max attempts', async () => {
++  jest.spyOn(stripe, 'createStripeCharge').mockRejectedValue(new GatewayError(502, 'bad gateway'))
++  const r = await chargeCard(req, { maxAttempts: 3, baseDelayMs: 0, retryOn: [502] })
++  expect(r.ok).toBe(false)
++  expect(r.retryCount).toBe(2)
++})
+diff --git a/src/billing/__tests__/retry.test.ts b/src/billing/__tests__/retry.test.ts
+new file mode 100644
+@@ -0,0 +1,15 @@
++import { shouldRetry, backoffDelay, DEFAULT_RETRY } from '../retry'
++import { GatewayError } from '../stripe'
++
++test('retries 502', () => {
++  expect(shouldRetry(new GatewayError(502, 'x'), 1, DEFAULT_RETRY)).toBe(true)
++})
++
++test('does not retry 400', () => {
++  expect(shouldRetry(new GatewayError(400, 'x'), 1, DEFAULT_RETRY)).toBe(false)
++})
++
++test('backoff grows', () => {
++  const p = { ...DEFAULT_RETRY, baseDelayMs: 100 }
++  expect(backoffDelay(3, p)).toBeGreaterThanOrEqual(400)
++})
+diff --git a/src/billing/charge.ts b/src/billing/charge.ts
+@@ -1,12 +1,27 @@
+-import type { PaymentRequest, PaymentResult } from '../types/payment'
++import type { PaymentRequest, PaymentResult, RetryPolicy } from '../types/payment'
+ import { createStripeCharge, GatewayError } from './stripe'
++import { DEFAULT_RETRY, shouldRetry, backoffDelay, sleep } from './retry'
+ 
+-export async function chargeCard(req: PaymentRequest): Promise<PaymentResult> {
+-  try {
+-    const charge = await createStripeCharge(req)
+-    return { ok: true, chargeId: charge.id }
+-  } catch (err) {
+-    if (err instanceof GatewayError) return { ok: false, error: err.message }
+-    throw err
++export async function chargeCard(
++  req: PaymentRequest,
++  policy: RetryPolicy = DEFAULT_RETRY,
++): Promise<PaymentResult> {
++  const idempotencyKey = req.idempotencyKey ?? `charge-${req.orderId}`
++  let attempt = 0
++  while (true) {
++    attempt++
++    try {
++      const charge = await createStripeCharge({ ...req, idempotencyKey })
++      return { ok: true, chargeId: charge.id, retryCount: attempt - 1 }
++    } catch (err) {
++      if (shouldRetry(err, attempt, policy)) {
++        await sleep(backoffDelay(attempt, policy))
++        continue
++      }
++      if (err instanceof GatewayError) {
++        return { ok: false, error: err.message, retryCount: attempt - 1 }
++      }
++      throw err
++    }
+   }
+ }
+diff --git a/src/billing/retry.ts b/src/billing/retry.ts
+new file mode 100644
+@@ -0,0 +1,18 @@
++import type { RetryPolicy } from '../types/payment'
++import { GatewayError } from './stripe'
++
++export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 3, baseDelayMs: 200, retryOn: [502, 503, 504] }
++
++export function shouldRetry(err: unknown, attempt: number, policy: RetryPolicy): boolean {
++  if (attempt >= policy.maxAttempts) return false
++  return err instanceof GatewayError && policy.retryOn.includes(err.status)
++}
++
++export function backoffDelay(attempt: number, policy: RetryPolicy): number {
++  const jitter = Math.random() * policy.baseDelayMs
++  return policy.baseDelayMs * 2 ** (attempt - 1) + jitter
++}
++
++export function sleep(ms: number): Promise<void> {
++  return new Promise((resolve) => setTimeout(resolve, ms))
++}
+diff --git a/src/billing/stripe.ts b/src/billing/stripe.ts
+@@ -7,9 +7,11 @@ export class GatewayError extends Error {
+ }
+ 
+ export async function createStripeCharge(req: PaymentRequest): Promise<{ id: string }> {
++  const headers: Record<string, string> = { Authorization: `Bearer ${process.env.STRIPE_KEY}` }
++  if (req.idempotencyKey) headers['Idempotency-Key'] = req.idempotencyKey
+   const res = await fetch('https://api.stripe.com/v1/charges', {
+     method: 'POST',
+-    headers: { Authorization: `Bearer ${process.env.STRIPE_KEY}` },
++    headers,
+     body: new URLSearchParams({
+       amount: String(req.amountCents),
+       currency: req.currency,
+diff --git a/src/types/payment.ts b/src/types/payment.ts
+@@ -3,10 +3,18 @@ export interface PaymentRequest {
+   amountCents: number
+   currency: string
+   cardToken: string
++  idempotencyKey?: string
+ }
+ 
+ export interface PaymentResult {
+   ok: boolean
+   chargeId?: string
+   error?: string
++  retryCount?: number
++}
++
++export interface RetryPolicy {
++  maxAttempts: number
++  baseDelayMs: number
++  retryOn: number[]
+ }</script>
+<script>
+const $=(s)=>document.querySelector(s), hero=$('#hero'), still=matchMedia('(prefers-reduced-motion: reduce)').matches
+// Hero: the same real diff twice, raw and x-rayed. The beam decides how much of each you see.
+const lines=$('#diff').textContent.split('\n'), hot=/expiresAt = Math|keep long checkouts|idempotencyKey =|shouldRetry\(err, attempt|Idempotency-Key'\]|await sleep|retryOn\.includes|await createStripeCharge\(\{/
+for(const kind of ['raw','xr'])for(let c=0;c<3;c++){
+  const col=document.createElement('section')
+  for(let i=0;i<60;i++){
+    const l=lines[(i+c*47)%lines.length], p=document.createElement('p')
+    if(kind==='raw'||hot.test(l)){p.textContent=l;p.className=kind==='xr'?'hot':l[0]==='+'?'a':l[0]==='-'?'d':''}
+    else{const b=document.createElement('i');b.style.width=Math.min(88,l.length*1.6)+'%';p.append(b)}
+    col.append(p)}
+  $('.film .'+kind).append(col)}
+const scrub=$('.scrub'); let touched=false
+const setX=(v)=>{hero.style.setProperty('--x',v+'%');scrub.value=v}
+hero.addEventListener('pointermove',(e)=>{if(e.pointerType!=='mouse')return;touched=true;const r=hero.getBoundingClientRect();setX((e.clientX-r.left)/r.width*100)})
+scrub.addEventListener('input',()=>{touched=true;setX(+scrub.value)})
+if(still)setX(62);else{setX(0);const t0=performance.now()+350;requestAnimationFrame(function f(t){if(touched)return;const k=Math.min(1,Math.max(0,(t-t0)/1500));setX(62*(1-(1-k)**4));if(k<1)requestAnimationFrame(f)})}
+
+// Video: plays while on screen, unless the visitor paused it or prefers less motion.
+const video=$('video'); let auto=false, stopped=false
+video.addEventListener('pause',()=>{if(!auto)stopped=true;auto=false})
+if(!still)new IntersectionObserver(([e])=>{if(e.isIntersecting){if(!stopped)video.play().catch(()=>{})}else if(!video.paused){auto=true;video.pause()}},{threshold:.5}).observe(video)
+
+// Labels
+const LABELS={"PaymentRequest":["dto","Input for a charge: order, amount in cents, currency, card token, and optional idempotency key."],"PaymentResult":["result","Outcome of a charge attempt: success flag, charge ID or error, and number of retries."],"RetryPolicy":["config","Retry settings: maximum attempts, base backoff delay in milliseconds, and retryable HTTP status codes."],"DEFAULT_RETRY":["config","Default retry policy: three attempts, 200 ms base delay, retrying on 502, 503, and 504."],"chargeCard":["charges","Charges a card, retrying gateway errors with a stable idempotency key and reporting the retry count."],"createStripeCharge":["posts","Posts a charge to Stripe with the idempotency key header, throwing GatewayError on non-OK responses."],"shouldRetry":["decides","Returns true when the error is a retryable gateway status and attempts remain under the limit."],"backoffDelay":["computes","Computes exponential backoff delay for an attempt, plus random jitter up to the base delay."],"sleep":["waits","Returns a promise that resolves after the given number of milliseconds."]}, card=$('#card'), box=$('.code'); let open
+function show(b){open?.setAttribute('aria-expanded','false');open=b;b.setAttribute('aria-expanded','true')
+  const [word,text]=LABELS[b.textContent], w=document.createElement('b'), c=document.createElement('code'), p=document.createElement('p')
+  w.textContent=word;c.textContent=b.textContent;p.textContent=text;card.replaceChildren(w,c,p);card.hidden=false
+  const r=b.getBoundingClientRect(), o=box.getBoundingClientRect()
+  card.style.top=r.bottom-o.top+4+'px';card.style.left=Math.max(11,Math.min(r.left-o.left,o.width-card.offsetWidth-13))+'px'}
+for(const b of document.querySelectorAll('.sym')){b.setAttribute('aria-expanded','false');for(const e of ['pointerenter','focus','click'])b.addEventListener(e,()=>show(b))}
+const first=[...document.querySelectorAll('.sym')].find((b)=>b.textContent==='shouldRetry'&&b.dataset.main!==undefined)
+document.fonts.ready.then(()=>first&&show(first));addEventListener('resize',()=>open&&show(open))
+$('.code pre').addEventListener('scroll',()=>open&&show(open),{passive:true})
+
+for(const b of document.querySelectorAll('[data-copy]'))b.addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'}catch{getSelection().selectAllChildren(b.previousElementSibling);b.textContent='Selected'}
+  setTimeout(()=>b.textContent='Copy',1600)})
+</script>
+</body>
+</html>

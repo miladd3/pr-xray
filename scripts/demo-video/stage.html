@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><title>stage</title>
+<style>
+@font-face{font-family:Mono;src:url(/s/atkinson-hyperlegible-mono-latin-wght-normal.woff2);font-weight:200 800}
+@font-face{font-family:Next;src:url(/s/atkinson-hyperlegible-next-latin-wght-normal.woff2);font-weight:200 800}
+*{box-sizing:border-box;margin:0}
+html,body{width:1920px;height:1080px;overflow:hidden;background:#101215;color:#fff;font-family:Mono}
+.abs{position:absolute}
+#world{position:absolute;inset:0;perspective:2400px}
+#cam{position:absolute;left:0;top:0;width:1440px;height:810px;transform-origin:0 0}
+#app{width:1440px;height:810px;border:0;display:block;background:#fff}
+#spot{position:absolute;box-shadow:0 0 0 4000px rgba(16,18,21,.55);outline:3px solid #2b3fcf;pointer-events:none}
+#clip{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+#cur{position:absolute;left:0;top:0;width:44px;height:44px;transform-origin:0 0;z-index:5}
+#ring{position:absolute;left:0;top:0;width:90px;height:90px;margin:-45px 0 0 -45px;border:6px solid #2b3fcf;border-radius:50%}
+#cap{position:absolute;left:64px;bottom:60px;z-index:8}
+.line{overflow:hidden;display:block;width:max-content}
+.line>span{display:block;font-weight:750;font-size:62px;line-height:1;padding:20px 30px 22px;letter-spacing:-1.5px;white-space:nowrap}
+.l1>span{background:#2b3fcf;color:#fff}.l2>span{background:#15171b;color:#fff;font-size:40px;font-weight:500;padding:16px 30px 18px;letter-spacing:-.6px}
+#wall{position:absolute;inset:0;overflow:hidden;background:#101215}
+.col{position:absolute;top:0;width:640px;font:500 19px/30px Mono;white-space:pre}
+.col div{height:30px;overflow:hidden;width:610px;padding-left:10px}
+.a{color:#7fcf9a;background:#14221a}.d{color:#e08d83;background:#271816}.c{color:#8a909a}
+#xr{position:absolute;inset:0;overflow:hidden;background:#101215}
+#xr .bar{height:30px;width:610px;padding:11px 0 0 10px}#xr .bar i{display:block;height:7px;background:#23272e}
+#xr .hot{color:#fff;background:#2b3fcf;font-weight:700}
+#beam{position:absolute;top:0;width:10px;height:1080px;background:#fff;box-shadow:0 0 0 8px #4057e6}
+#head{position:absolute;left:96px;top:380px;z-index:7}
+#head .line>span{font-size:118px;letter-spacing:-5px;padding:14px 34px 24px}
+#head .h1>span{background:#fff;color:#15171b}#head .h2>span{background:#2b3fcf}
+#end{position:absolute;inset:0;background:#2b3fcf;z-index:9}
+#end .logo{position:absolute;left:140px;top:250px;width:150px;height:150px;background:#fff;color:#15171b;font:800 100px/140px Mono;text-align:center}
+#end .nm{position:absolute;left:330px;top:232px;font:800 150px/170px Mono;letter-spacing:-7px;overflow:hidden}
+#end .tg{position:absolute;left:140px;top:470px;font:600 66px/84px Mono;letter-spacing:-2px;overflow:hidden}
+#end .cmd{position:absolute;left:140px;top:670px;background:#15171b;font:600 52px/60px Mono;padding:34px 44px;letter-spacing:-1px;white-space:pre}
+#end .ft{position:absolute;left:140px;top:850px;font:500 34px/44px Mono;color:#fff}
+</style>
+<div id="world"><div id="cam"><iframe id="app"></iframe><div id="clip"><div id="spot"></div></div></div></div>
+<div id="ring"></div>
+<svg id="cur" viewBox="0 0 24 24"><path d="M4 2l15 12.2-6.9.9 4 7.4-3 1.5-3.9-7.5L4 21z" fill="#15171b" stroke="#fff" stroke-width="1.6"/></svg>
+<div id="cap"><div class="line l1"><span></span></div><div class="line l2"><span></span></div></div>
+<div id="wall"></div><div id="xr"></div><div id="beam"></div>
+<div id="head"><div class="line h1"><span></span></div><div class="line h2"><span></span></div></div>
+<div id="end"><div class="logo">X</div><div class="nm"><div>pr-xray</div></div><div class="tg"><div>See the code that matters.</div></div><div class="cmd"></div><div class="ft">Free and open source. Runs on your machine.</div></div>
+<script src="/s/stage.js"></script>

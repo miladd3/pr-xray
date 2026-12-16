@@ -4,7 +4,9 @@
 
 Review a GitHub PR, a branch, or your uncommitted changes in a local page: important code in full, boring code summarized in one line, and every name explained on hover. Works with Claude Code, Codex, Cursor, Copilot and other coding agents.
 
-![pr-xray: hover a name for its meaning, ask why a file changed, collapse the boring files, and trace a checked runtime flow](docs/demo.gif)
+![pr-xray demo: important files first, why a file changed, hover a name for its meaning, ask about it, and trace a checked runtime flow](docs/demo.gif)
+
+**[See it in action on the website](https://miladd3.github.io/pr-xray/)**, with the full demo video and a live hover example.
 
 ## Quick start
 
@@ -166,6 +168,8 @@ npm run demo        # creates .demo/shop with a branch to review
 npm run build       # skills/pr-xray/app: pr-xray.mjs + web/ (commit it; the skill runs it. UI rules: FRONTEND.md)
 node skills/pr-xray/app/pr-xray.mjs --repo .demo/shop factory/retry-charges
 ```
+
+UI changed? Re-record the demo video with [scripts/demo-video](scripts/demo-video/README.md), written so an AI agent can follow it.
 
 ## License
 
