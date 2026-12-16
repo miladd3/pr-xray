@@ -32,8 +32,6 @@ const meta = computed(() => {
 
 <template>
   <header class="review-header">
-    <span class="review-header-logo" aria-hidden="true">X</span>
-
     <div class="review-header-titles">
       <h1 class="review-header-title">{{ title }}</h1>
       <p class="review-header-summary" :class="{ 'review-header-summary--open': expanded }">
@@ -84,22 +82,12 @@ const meta = computed(() => {
 .review-header {
   position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
-}
-.review-header-logo {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  background: var(--color-accent);
-  color: var(--color-accent-text);
-  font-weight: 800;
 }
 .review-header-titles {
   display: grid;
@@ -178,7 +166,7 @@ const meta = computed(() => {
 }
 
 @media (max-width: 900px) {
-  .review-header { grid-template-columns: auto minmax(0, 1fr); }
+  .review-header { grid-template-columns: minmax(0, 1fr); }
   .review-header-actions { grid-column: 1 / -1; flex-wrap: wrap; }
 }
 @media (max-width: 760px) {
