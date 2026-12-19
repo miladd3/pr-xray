@@ -26,7 +26,7 @@ Don't add ffmpeg or npm packages to the project for this.
 2. **Render stills** (about a minute), one or two per scene:
 
    ```sh
-   node scripts/demo-video/record.mjs --stills 2,4.4,7.9,10,13,17.5,19.4,22,25,28.8,30.5,34.5
+   node scripts/demo-video/record.mjs --stills 2,4.4,7.9,10,13,17.5,19.4,22,23.8,27
    ```
 
 3. **Open `.demo/video/grid.png` and look at it.** Stills run left to right, top to bottom. Compare them with the scene table and the checklist below.
@@ -46,7 +46,7 @@ Don't add ffmpeg or npm packages to the project for this.
 7. **Update the main `README.md`** if the features shown changed: the GIF's alt text.
 
 8. **Tell the user about the inline player.** If the README plays the video from a `github.com/user-attachments` link, that copy is still the old one. Only the user can replace it, by dragging the new `docs/demo.mp4` into the README editor on github.com.
-9. **Check the website.** `docs/index.html` is the landing page on GitHub Pages and plays `docs/demo.mp4`. Its preview pictures, `docs/site/poster.jpg` (second 17.5) and `docs/site/og.jpg` (second 4.45), are frames from the video, so replace them if those screens changed. Its length is in the text too ("35 seconds").
+9. **Check the website.** `docs/index.html` is the landing page on GitHub Pages and plays `docs/demo.mp4`. Its preview pictures, `docs/site/poster.jpg` (second 17.5) and `docs/site/og.jpg` (second 4.45), are frames from the video, so replace them if those screens changed. Its length is in the text too ("28 seconds").
 
 Don't commit unless the user asks.
 
@@ -63,8 +63,7 @@ Don't commit unless the user asks.
 | 10.9 s | `why` | Zoom on "Why this file was changed" above `session.ts` | Why did this file change? Right above the code. |
 | 15.6 s | `hov` | Point at the session change; its card opens | Point at a change. See why it was made. |
 | 18.4 s | `ask` | Click "Ask about this change", type a question, read the answer | Ask about it. |
-| 23.0 s | `flow` | Open Flow, type a question, steps appear, click the `chargeCard` step | Trace what really runs. / Every step checked. |
-| 31.4 s | `end` | Logo and install command | |
+| 24.2 s | `end` | Logo and install command | |
 
 **Keep the story.** The demo change says it retries failed payments, but it also extends login sessions and the commit message never mentions that. pr-xray catches it. That is why the video stays on `session.ts`.
 
@@ -86,7 +85,7 @@ Don't commit unless the user asks.
 - **Renamed class or button:** find the new name in `web/src/components/` and update the selector.
 - **Measure when you need it.** Call `R(q(...))` inside the `at` that uses it, after the element exists.
 - **New feature:** add a start time to `T`, shift the later scenes and `DUR`, then add its `at` steps, a caption and a row in the table above.
-- **Changed API routes:** `record.mjs` answers `/flows`, `/threads` and `/ask` from saved answers. Keep it in line with `src/server/http.ts`.
+- **Changed API routes:** `record.mjs` answers `/threads` and `/ask` from saved answers. Keep it in line with `src/server/http.ts`.
 
 To change the questions, edit `QUESTION` in `record.mjs` **and** the typed text in `stage.js` so they match, then run with `--fresh`.
 

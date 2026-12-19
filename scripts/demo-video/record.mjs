@@ -18,7 +18,7 @@ const CHROME = process.env.CHROME ?? (process.platform === 'darwin' ? '/Applicat
 const FFMPEG = process.env.FFMPEG
 const FPS = 60
 const PORT = { app: 4399, stage: 4488, chrome: 9444 }
-const QUESTION = { flow: 'What runs when checkout is submitted?', ask: 'Is this change risky? Two sentences.' }
+const QUESTION = { ask: 'Is this change risky? Two sentences.' }
 
 const args = process.argv.slice(2)
 const stills = args.includes('--stills') ? args[args.indexOf('--stills') + 1].split(',').map(Number) : null
@@ -59,15 +59,12 @@ for (let i = 0; ; i++) {
 }
 const answersFile = join(WORK, 'answers.json')
 if (args.includes('--fresh') || !fs.existsSync(answersFile)) {
-  console.log('Asking the AI the questions in the video…')
-  const [flow, ask] = await Promise.all([
-    api('/flows', { question: QUESTION.flow }),
-    // The change the video points at: the session one, which the commit message never mentions.
-    api('/ask', { file: 'src/auth/session.ts', symbol: review.files.find((f) => f.path === 'src/auth/session.ts').notes?.notes[0]?.title ?? 'Change at line 14', blocks: ['B1'], question: QUESTION.ask }),
-  ])
-  fs.writeFileSync(answersFile, JSON.stringify({ flow, ask }, null, 2))
+  console.log('Asking the AI the question in the video…')
+  // The change the video points at: the session one, which the commit message never mentions.
+  const ask = await api('/ask', { file: 'src/auth/session.ts', symbol: review.files.find((f) => f.path === 'src/auth/session.ts').notes?.notes[0]?.title ?? 'Change at line 14', blocks: ['B1'], question: QUESTION.ask })
+  fs.writeFileSync(answersFile, JSON.stringify({ ask }, null, 2))
 }
-const { flow, ask } = JSON.parse(fs.readFileSync(answersFile, 'utf8'))
+const { ask } = JSON.parse(fs.readFileSync(answersFile, 'utf8'))
 
 // 3. Stage page + app on one origin. Saved answers replace the slow AI calls.
 let asked = false
@@ -82,7 +79,6 @@ http.createServer(async (req, res) => {
     if (!fs.existsSync(file)) { res.statusCode = 404; return res.end() }
     return res.end(f === 'stage.js' ? `const KEY='${KEY}';` + fs.readFileSync(file) : fs.readFileSync(file))
   }
-  if (req.url.endsWith('/flows')) return req.method === 'POST' ? setTimeout(() => json(flow), 250) : json([])
   if (req.url.endsWith('/threads')) return json(asked ? [ask] : [])
   if (req.url.endsWith('/ask')) { asked = true; return setTimeout(() => json(ask), 500) }
   if (req.method !== 'GET') { res.statusCode = 405; return res.end() }
@@ -157,12 +153,13 @@ if (FFMPEG && stills) {
   ff('-i', join(out, '%05d.png'), '-vf', `scale=480:-1,tile=4x${Math.ceil(n / 4)}`, '-frames:v', '1', join(WORK, 'grid.png'))
   console.log('Wrote ' + join(WORK, 'grid.png'))
 } else if (FFMPEG) {
-  // Same settings as encode.swift: H.264 at about 2 Mbit/s; a GIF of every 6th frame, 800 px wide, only the app part.
+  // H.264 at about 2 Mbit/s, like encode.swift. The GIF: every 6th frame, 800 px wide, only the app part, and 64 colours
+  // without dithering, which keeps the flat UI sharp at about 5 MB.
   ff('-framerate', String(FPS), '-i', join(out, '%05d.png'), '-c:v', 'libx264', '-preset', 'slow', '-b:v', '2000k', '-maxrate', '2600k', '-bufsize', '4000k',
     '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-movflags', '+faststart', join(WORK, 'demo.mp4'))
   const [from, to] = gifRange
   ff('-start_number', String(Math.round(from * FPS)), '-framerate', String(FPS), '-i', join(out, '%05d.png'), '-frames:v', String(Math.round((to - from) * FPS)),
-    '-vf', `select='not(mod(n\\,6))',setpts=N/(${FPS / 6}*TB),scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`,
+    '-vf', `select='not(mod(n\\,6))',setpts=N/(${FPS / 6}*TB),scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff:max_colors=64[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`,
     '-r', String(FPS / 6), join(WORK, 'demo.gif'))
 }
 const tool = (name) => { execFileSync('swiftc', ['-O', join(HERE, name + '.swift'), '-o', join(WORK, name)], { stdio: ['ignore', 'ignore', 'inherit'] }); return join(WORK, name) }

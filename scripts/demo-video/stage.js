@@ -7,8 +7,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms))
 const q=(s,txt)=>[...D().querySelectorAll(s)].find(e=>!txt||e.textContent.includes(txt))
 const R=(e,pad=0)=>{const r=e.getBoundingClientRect();return{x:r.x-pad,y:r.y-pad,w:r.width+2*pad,h:r.height+2*pad}}
 // ---------- timeline ----------
-const T={app:4.9, side:6.9, boring:8.9, why:10.9, hov:15.6, ask:18.4, flow:23.0, end:31.4}
-window.DUR=35.2
+const T={app:4.9, side:6.9, boring:8.9, why:10.9, hov:15.6, ask:18.4, end:24.2}
+window.DUR=28.0
 window.GIF=[T.app+.9,T.end] // the GIF shows only the app: no intro, no end card
 const cams=[], curs=[], spots=[], clicks=[]
 const caps=[
@@ -16,9 +16,7 @@ const caps=[
  [T.boring-.1,T.why-.2,'Boring code: one line.','Tests and types, summed up.'],
  [T.why+.1,T.hov-.2,'Why did this file change?','Right above the code.'],
  [T.hov+.1,T.ask-.1,'Point at a change.','See why it was made.'],
- [T.ask+.1,T.flow-.2,'Ask about it.','Answers are saved as review notes.'],
- [T.flow+.2,T.flow+3.5,'Trace what really runs.','',1],
- [T.flow+3.7,T.end+.2,'Every step checked.','Click one to jump to the code.',1],
+ [T.ask+.1,T.end-.2,'Ask about it.','Answers are saved as review notes.'],
 ]
 // camera: target rect in app px -> {x,y,s}; s=1.3333 is full-bleed
 const FULL={x:720,y:405,s:4/3}
@@ -47,16 +45,6 @@ at(T.ask,()=>q('.change-card-ask').click())
 at(T.ask+.35,()=>{const r=R(q('.ask-panel'));cam(T.ask+.3,.8,look({...r,y:810,h:0},2.25));cam(T.ask+1.75,.9,look({...r,y:r.y,h:0},2.25,235));const i=R(q('.ask-panel textarea'));cur(T.ask+.3,.8,i.x+150,i.y+30)})
 typing(T.ask+.6,.9,()=>q('.ask-panel textarea'),'Is this change risky? Two sentences.')
 at(T.ask+1.65,()=>{const b=q('.ask-panel button[type=submit]')||q('.ask-panel button','Ask');b.click()})
-at(T.flow-.05,()=>{const b=R(q('.review-view-tabs button','Flow'));cam(T.flow-.05,1.1,look({x:0,y:70,w:280,h:200},2.5,0));cur(T.flow-.05,1,...mid(b));clicks.push(T.flow+1)})
-at(T.flow+1.05,()=>q('.review-view-tabs button','Flow').click())
-at(T.flow+1.2,()=>{const i=R(q('.flow-panel-input'));cur(T.flow+1.15,.3,i.x+i.w-12,i.y+i.h-4)})
-typing(T.flow+1.4,1.1,()=>q('.flow-panel-input'),'What runs when checkout is submitted?')
-at(T.flow+2.6,()=>{const b=R(q('.flow-panel-form button'));cur(T.flow+2.5,.3,...mid(b));clicks.push(T.flow+2.85)})
-at(T.flow+2.9,()=>q('.flow-panel-form button').click())
-at(T.flow+3.6,()=>{cam(T.flow+3.7,1.2,look({x:0,y:100,w:560,h:640},1.65,30))})
-at(T.flow+5.5,()=>{const s=q('.flow-panel-step-button','chargeCard in');window.stepEl=s;const r=R(s);cur(T.flow+5.4,.6,...mid(r));clicks.push(T.flow+6.1)})
-at(T.flow+6.15,()=>{window.stepEl.click();cam(T.flow+6.2,1.2,FULL)})
-at(T.flow+6.9,()=>{const r=R(q('.review-view-main'));spot(T.flow+7,T.end+.2,{x:r.x+2,y:r.y+2,w:r.w-4,h:r.h-4})})
 
 // ---------- intro wall ----------
 const hot=/expiresAt = Math|createStripeCharge\(\{|await sleep|retryOn.includes|keep long checkouts|idempotencyKey =|shouldRetry\(err, attempt|headers\['Idem/
@@ -70,7 +58,6 @@ async function init(){
  app.src='/review/'+KEY;await new Promise(r=>app.onload=r)
  for(let i=0;i<100&&!D().querySelector('.cm-mark--note,.cm-mark--likely');i++)await wait(100)
  const st=D().createElement('style');st.textContent='*{scrollbar-width:none!important;caret-color:transparent!important}';D().head.append(st)
- for(const e of D().querySelectorAll('.flow-panel-step'))e.remove()
  await wait(500)
 }
 function head(a,b,t,h1,h2,d2=.45){const k=$('#head');const on=t>=a&&t<b;if(!on)return false
@@ -109,8 +96,6 @@ window.seek=async t=>{
  const cp=caps.find(k=>t>=k[0]&&t<k[1]);$('#cap').style.display=cp?'':'none'
  if(cp){const k=$('#cap');k.style.left=cp[4]?'auto':'64px';k.style.right=cp[4]?'64px':'auto'}
  if(cp)[0,1].forEach(i=>{const l=$('#cap').children[i],e=l.firstChild;l.style.display=cp[2+i]?'':'none';e.textContent=cp[2+i];const inn=out(p(t,cp[0]+.25+i*.2,.5)),o=io(p(t,cp[1]-.3,.3));e.style.transform=`translateY(${(1-inn)*102+o*102}%)`})
- // flow steps cascade
- const tf=T.flow+3.3;[...D().querySelectorAll('.flow-panel-step')].forEach((e,i)=>{const k=out(p(t,tf+i*.13,.35));e.style.opacity=k;e.style.transform=k<1?`translateX(${(1-k)*-30}px)`:''})
  // end
  const E=$('#end'),e=io(p(t,T.end,.6));E.style.display=t>=T.end?'':'none';E.style.clipPath=`inset(0 0 0 ${(1-e)*100}%)`
  const r=(s,a)=>E.querySelector(s).style.transform=`translateY(${(1-out(p(t,a,.5)))*110}%)`

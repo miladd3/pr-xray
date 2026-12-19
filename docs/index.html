@@ -71,14 +71,6 @@ video{display:block;width:100%;aspect-ratio:16/9;margin-top:40px;background:var(
 .card{margin:0 18px 18px;border:2px solid var(--blue);padding:14px 18px 16px;font-size:16px;line-height:1.5}
 .card p{margin:6px 0 10px}.card code{display:block;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 
-/* flow */
-.flow{background:var(--soft)}
-.ask{font:600 clamp(17px,2vw,24px)/1.4 Mono,monospace;border-left:4px solid var(--blue);padding-left:18px;margin:36px 0 12px}
-.steps{list-style:none;padding:0;columns:2;column-gap:clamp(32px,5vw,80px)}
-.steps li{break-inside:avoid;display:grid;grid-template-columns:34px 1fr 24px;gap:14px;padding:16px 0;border-bottom:1px solid var(--line);line-height:1.45}
-.steps b{font:700 15px/28px Mono,monospace;width:28px;height:28px;text-align:center;border:1px solid var(--text)}
-.steps code{display:block;color:var(--muted);font-size:14px;margin-top:3px}.steps i{font-style:normal;color:var(--ok);font-weight:800}
-
 dl{margin-top:8px}dl div{padding:22px 0;border-bottom:1px solid var(--line)}dl div:first-child{padding-top:0}
 dt{font:700 20px/1.35 Mono,monospace;letter-spacing:-.02em}dd{margin:6px 0 0;color:var(--muted);max-width:62ch}
 .start{background:#2b3fcf;color:#fff}.start a{color:#fff}.start .lead{color:#fff}
@@ -86,7 +78,7 @@ dt{font:700 20px/1.35 Mono,monospace;letter-spacing:-.02em}dd{margin:6px 0 0;col
 .say{background:#15171b;padding:22px 24px;overflow-x:auto;font-size:clamp(13px,1.3vw,17px);line-height:1.9;margin-top:36px;color:#fff}
 footer{background:#15171b;color:#c9cdd4;padding:28px 0;font-size:16px}footer .wrap{display:flex;flex-wrap:wrap;gap:8px 28px}footer a{color:#fff}footer span{margin-right:auto}
 @media(max-width:480px){.cmd{font-size:13px}.cmd code{padding:16px 10px}.cmd button{min-width:0;padding:0 12px}}
-@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}.steps{columns:1}.film>div{grid-template-columns:1fr}.film p:nth-child(n){font-size:12px}.film section+section{display:none}.hero nav{gap:8px;font-size:15px}.hero nav .opt{display:none}}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}.film>div{grid-template-columns:1fr}.film p:nth-child(n){font-size:12px}.film section+section{display:none}.hero nav{gap:8px;font-size:15px}.hero nav .opt{display:none}}
 .film section{padding:0;min-width:0}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
@@ -106,7 +98,7 @@ footer{background:#15171b;color:#c9cdd4;padding:28px 0;font-size:16px}footer .wr
 
 <section id="demo"><div class="wrap">
   <h2>It caught what the commit message left out</h2>
-  <p class="lead">This demo change says it retries failed payments. It also keeps login sessions alive longer, and never mentions it. Watch pr-xray find it in 35 seconds.</p>
+  <p class="lead">This demo change says it retries failed payments. It also keeps login sessions alive longer, and never mentions it. Watch pr-xray find it in 28 seconds.</p>
   <video src="demo.mp4" poster="site/poster.jpg" muted loop playsinline controls preload="none" aria-label="Demo of pr-xray reviewing a pull request. No sound."></video>
 </div></section>
 
@@ -117,22 +109,6 @@ footer{background:#15171b;color:#c9cdd4;padding:28px 0;font-size:16px}footer .wr
   <div class="code"><header>src/auth/session.ts <span>Important</span></header><pre tabindex="0" aria-label="Code sample"><div><span class="k">export</span> <span class="k">function</span> requireSession(token) {</div><div>  <span class="k">const</span> s = token ? getSession(token) : undefined</div><div>  <span class="k">if</span> (!s) <span class="k">throw</span> <span class="k">new</span> Error(<span class="s">'unauthorized'</span>)</div><div class="a">  // keep long checkouts alive while payment retries run</div><div class="a">  s.expiresAt = Math.max(s.expiresAt, Date.now() + <span class="n">5</span> * <span class="n">60_000</span>)</div><div>  <span class="k">return</span> s</div><div>}</div></pre><div class="card"><b>Extends session expiry during long checkouts</b><p>Each time a session is checked, it is kept alive for at least 5 more minutes. This stops a long checkout from timing out during payment retries. The commit list does not mention it, so confirm it is wanted.</p><code>s.expiresAt = Math.max(s.expiresAt, Date.now() + 5 * 60_000)</code></div></div>
 </div></section>
 
-<section class="flow"><div class="wrap">
-  <h2>Ask what really runs</h2>
-  <p class="lead">You get a numbered path through the code. pr-xray checks that each function exists and is called by an earlier step. Steps it can't check are flagged, not hidden.</p>
-  <p class="ask">What runs when checkout is submitted?</p>
-  <ol class="steps"><li><b>1</b><span>Checkout request enters the handler with cart, card token and session token.<code>handleCheckout in routes.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
-<li><b>2</b><span>Validates the session token and extends session expiry by 5 minutes.<code>requireSession in session.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
-<li><b>3</b><span>Looks up the session; rejects missing or expired tokens.<code>getSession in session.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
-<li><b>4</b><span>Back in handler, calls checkout submission with cart and card token.<code>handleCheckout in routes.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
-<li><b>5</b><span>Computes total, rejects empty cart, then calls chargeCard.<code>submitCheckout in checkout.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
-<li><b>6</b><span>Sums item price times quantity to get the amount in cents.<code>cartTotal in checkout.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
-<li><b>7</b><span>Sets idempotency key from orderId and loops up to 3 charge attempts.<code>chargeCard in charge.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
-<li><b>8</b><span>Posts the charge to Stripe with Idempotency-Key header; throws GatewayError on non-OK.<code>createStripeCharge in stripe.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
-<li><b>9</b><span>On error, retries only for 502/503/504 while attempts remain.<code>shouldRetry in retry.ts</code></span><i role="img" aria-label="Checked">✓</i></li>
-<li><b>10</b><span>Waits exponential backoff plus jitter, then loops; success returns retryCount to handler.<code>backoffDelay in retry.ts</code></span><i role="img" aria-label="Checked">✓</i></li></ol>
-</div></section>
-
 <section><div class="wrap two">
   <h2>You stay the reviewer</h2>
   <dl>
@@ -140,7 +116,7 @@ footer{background:#15171b;color:#c9cdd4;padding:28px 0;font-size:16px}footer .wr
     <div><dt>Why this file?</dt><dd>Every file says, in simple words, why it was created or changed and what would be missing without it.</dd></div>
     <div><dt>On your machine</dt><dd>The page runs on 127.0.0.1 and there is no pr-xray service. AI requests go through your own Claude Code or Codex login.</dd></div>
     <div><dt>No extra bill</dt><dd>pr-xray is free and open source. The AI features count toward the plan you already have. With GitHub Copilot in VS Code, it works through the chat.</dd></div>
-    <div><dt>Languages</dt><dd>Summaries and explanations work for any text file. Flow checks work for TypeScript, JavaScript, Python and Rust.</dd></div>
+    <div><dt>Languages</dt><dd>Summaries, explanations and questions work for any text file. For TypeScript, JavaScript, Python and Rust, questions also carry the functions around the code and who calls them.</dd></div>
   </dl>
 </div></section>
 
