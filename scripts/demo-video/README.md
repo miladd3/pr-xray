@@ -6,12 +6,13 @@ The video is not a screen recording. A script opens the real app in headless Chr
 
 ## You need
 
-- macOS with Google Chrome and the Xcode command line tools (`swiftc`). For another Chrome path, set `CHROME`.
+- Google Chrome. For another Chrome path, set `CHROME`.
+- On macOS: the Xcode command line tools (`swiftc`). Elsewhere: an ffmpeg with libx264, given as `FFMPEG=/path/to/ffmpeg`. One without installing anything: `uv run --no-project --with imageio-ffmpeg python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"`.
 - Node.js 22 or newer.
 - `claude` or `codex`, logged in. The answers in the video are real and use the user's plan.
 - About 2 GB of free disk space during the render.
 
-There is nothing to install. Don't add ffmpeg or npm packages for this.
+Don't add ffmpeg or npm packages to the project for this.
 
 ## Steps
 
@@ -59,9 +60,9 @@ Don't commit unless the user asks.
 | 4.9 s | `app` | The app tilts into view | |
 | 6.9 s | `side` | Zoom on the important files | Important code first. |
 | 8.9 s | `boring` | Zoom on the boring summary | Boring code: one line. |
-| 10.9 s | `why` | Click "Why was this file changed?" on `session.ts` | Why did this file change? The commit message never said. |
-| 15.6 s | `hov` | Hover `requireSession` | Hover any name. |
-| 18.4 s | `ask` | Click "Ask about this", type a question, read the answer | Ask about it. |
+| 10.9 s | `why` | Zoom on "Why this file was changed" above `session.ts` | Why did this file change? Right above the code. |
+| 15.6 s | `hov` | Point at the session change; its card opens | Point at a change. See why it was made. |
+| 18.4 s | `ask` | Click "Ask about this change", type a question, read the answer | Ask about it. |
 | 23.0 s | `flow` | Open Flow, type a question, steps appear, click the `chargeCard` step | Trace what really runs. / Every step checked. |
 | 31.4 s | `end` | Logo and install command | |
 
@@ -113,7 +114,7 @@ To change the questions, edit `QUESTION` in `record.mjs` **and** the typed text 
 | `record.mjs` | Starts the app and Chrome, gets the answers, saves frames, runs the encoder |
 | `stage.html` | Styles for captions, intro, pointer and end card |
 | `stage.js` | The timeline |
-| `encode.swift` | Frames to MP4 and GIF |
-| `grid.swift` | Stills to one image |
+| `encode.swift` | Frames to MP4 and GIF on macOS (ffmpeg does it elsewhere) |
+| `grid.swift` | Stills to one image on macOS |
 
 Working files go to `.demo/video`, which git ignores. It has its own app data, so the user's own reviews are not touched.

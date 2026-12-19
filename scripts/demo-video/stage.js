@@ -14,8 +14,8 @@ const cams=[], curs=[], spots=[], clicks=[]
 const caps=[
  [T.side+.1,T.boring-.15,'Important code first.','Auth, money, data, public APIs.'],
  [T.boring-.1,T.why-.2,'Boring code: one line.','Tests and types, summed up.'],
- [T.why+.1,T.hov-.2,'Why did this file change?','The commit message never said.'],
- [T.hov+.1,T.ask-.1,'Hover any name.','One word. One plain sentence.'],
+ [T.why+.1,T.hov-.2,'Why did this file change?','Right above the code.'],
+ [T.hov+.1,T.ask-.1,'Point at a change.','See why it was made.'],
  [T.ask+.1,T.flow-.2,'Ask about it.','Answers are saved as review notes.'],
  [T.flow+.2,T.flow+3.5,'Trace what really runs.','',1],
  [T.flow+3.7,T.end+.2,'Every step checked.','Click one to jump to the code.',1],
@@ -28,7 +28,8 @@ const spot=(a,b,r)=>spots.push({a,b,r})
 const mid=r=>[r.x+r.w/2,r.y+r.h/2]
 function move(x,y){const e=D().elementFromPoint(x,y);e?.dispatchEvent(new (W().MouseEvent)('mousemove',{bubbles:true,clientX:x,clientY:y,view:W()}));
  e?.dispatchEvent(new (W().MouseEvent)('mouseover',{bubbles:true,clientX:x,clientY:y}))}
-const sym=(name,n=0)=>[...D().querySelectorAll('.cm-symbol')].filter(e=>e.textContent===name)[n]
+// The session change: the one the commit message never mentions.
+const change=()=>[...D().querySelectorAll('[data-block=B1]')].pop()
 function type(el,s){Object.getOwnPropertyDescriptor(el.tagName==='INPUT'?W().HTMLInputElement.prototype:W().HTMLTextAreaElement.prototype,'value').set.call(el,s);el.dispatchEvent(new (W().Event)('input',{bubbles:true}))}
 const acts=[]; const at=(t,f)=>acts.push({t,f})
 function typing(t,d,get,text){const n=text.length;for(let i=1;i<=n;i++)at(t+d*i/n,()=>type(get(),text.slice(0,i)))}
@@ -37,15 +38,12 @@ cam(0,.01,{x:720,y:405,s:1.1})
 cam(T.app+.9,1.1,FULL)
 at(T.side-.1,()=>{const r=R(q('.file-list-section'),4);cam(T.side,1,look(r,2.5,20));spot(T.side+.7,T.boring-.1,r);cur(T.side,.9,210,170)})
 at(T.boring-.1,()=>{const r=R([...D().querySelectorAll('.file-list-section')][1],4);cam(T.boring,.7,look(r,2.5,-20));spot(T.boring+.5,T.why-.2,r);cur(T.boring,.6,235,r.y+20)})
-at(T.why-.2,()=>{const b=R(q('.file-header-why'));cam(T.why-.1,.9,look(b,2,0));cur(T.why-.1,.9,...mid(b));clicks.push(T.why+.95)})
-at(T.why+1,()=>q('.file-header-why').click())
-at(T.why+1.15,()=>{const r=R(q('.why-modal-path').closest('dialog,[role=dialog],.base-modal')||q('.why-modal'));cam(T.why+1.2,.9,look(r,2.2,48));cur(T.why+1.2,.8,r.x+r.w-60,r.y+r.h+25)})
-at(T.hov-.25,()=>{const x=q('[role=dialog] button,dialog button,.base-modal button');x.click()})
-at(T.hov-.1,()=>{const r=R(sym('requireSession'));cam(T.hov-.1,.9,look({x:r.x+60,y:r.y,w:r.w,h:90},2.5,20));cur(T.hov-.1,.75,r.x+r.w*.6,r.y+r.h*.65)})
-at(T.hov+.7,()=>{const r=R(sym('requireSession'));move(r.x+r.w*.6,r.y+r.h*.5)})
-at(T.ask-.55,()=>{const b=R(q('.symbol-hover-card-ask'));cur(T.ask-.55,.45,...mid(b));clicks.push(T.ask-.05)})
-at(T.ask,()=>q('.symbol-hover-card-ask').click())
-at(T.ask+.1,()=>{const v=D().querySelector('.cm-content');v.dispatchEvent(new (W().MouseEvent)('mousemove',{bubbles:true,clientX:400,clientY:760}));D().querySelector('.cm-editor').dispatchEvent(new (W().MouseEvent)('mouseleave',{clientX:5,clientY:5}));v.dispatchEvent(new (W().MouseEvent)('mouseleave',{clientX:5,clientY:5}))})
+at(T.why-.2,()=>{const r=R(q('.file-why'),4);cam(T.why-.1,.9,look(r,2,40));spot(T.why+.5,T.hov-.2,r);cur(T.why-.1,.9,r.x+r.w*.55,r.y+r.h*.6)})
+at(T.hov-.1,()=>{const r=R(change());cam(T.hov-.1,.9,look({x:r.x,y:r.y-170,w:620,h:r.h+170},2,0));cur(T.hov-.1,.75,r.x+260,r.y+r.h*.5)})
+at(T.hov+.7,()=>{const r=R(change());move(r.x+260,r.y+r.h*.5)})
+at(T.hov+1.3,()=>{const c=R(q('.change-card'),6),r=R(change());const y=Math.min(c.y,r.y),b=Math.max(c.y+c.h,r.y+r.h);cam(T.hov+1.3,.8,look({x:c.x,y,w:c.w,h:b-y},2,0))})
+at(T.ask-.55,()=>{const b=R(q('.change-card-ask'));cur(T.ask-.55,.45,b.x+90,b.y+b.h/2);clicks.push(T.ask-.05)})
+at(T.ask,()=>q('.change-card-ask').click())
 at(T.ask+.35,()=>{const r=R(q('.ask-panel'));cam(T.ask+.3,.8,look({...r,y:810,h:0},2.25));cam(T.ask+1.75,.9,look({...r,y:r.y,h:0},2.25,235));const i=R(q('.ask-panel textarea'));cur(T.ask+.3,.8,i.x+150,i.y+30)})
 typing(T.ask+.6,.9,()=>q('.ask-panel textarea'),'Is this change risky? Two sentences.')
 at(T.ask+1.65,()=>{const b=q('.ask-panel button[type=submit]')||q('.ask-panel button','Ask');b.click()})
@@ -70,7 +68,7 @@ async function init(){
    if(id=='wall'||hot.test(l)){e.textContent=l;e.className=id=='xr'?'hot':k}else{e.className='bar';e.innerHTML=`<i style="width:${Math.min(560,l.length*9)}px"></i>`}col.append(e)}
   $('#'+id).append(col)}}
  app.src='/review/'+KEY;await new Promise(r=>app.onload=r)
- for(let i=0;i<100&&!D().querySelector('.cm-symbol');i++)await wait(100)
+ for(let i=0;i<100&&!D().querySelector('.cm-mark--note,.cm-mark--likely');i++)await wait(100)
  const st=D().createElement('style');st.textContent='*{scrollbar-width:none!important;caret-color:transparent!important}';D().head.append(st)
  for(const e of D().querySelectorAll('.flow-panel-step'))e.remove()
  await wait(500)

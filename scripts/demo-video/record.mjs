@@ -1,4 +1,5 @@
-// Records docs/demo.mp4 and docs/demo.gif from the real app. macOS only. Guide: README.md in this folder.
+// Records docs/demo.mp4 and docs/demo.gif from the real app. Encodes with Swift on macOS, or with ffmpeg when FFMPEG
+// points at one (e.g. on Linux). Guide: README.md in this folder.
 //   node scripts/demo-video/record.mjs                  full render, writes docs/demo.mp4 and docs/demo.gif
 //   node scripts/demo-video/record.mjs --stills 8,13,22 only these seconds, writes .demo/video/grid.png
 //   add --keep to leave the frames in .demo/video/frames, e.g. to try other GIF settings
@@ -13,7 +14,8 @@ const ROOT = join(HERE, '../..')
 const WORK = join(ROOT, '.demo/video')
 const SHOP = join(ROOT, '.demo/shop')
 const FONTS = join(ROOT, 'skills/pr-xray/app/web/assets')
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const CHROME = process.env.CHROME ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome')
+const FFMPEG = process.env.FFMPEG
 const FPS = 60
 const PORT = { app: 4399, stage: 4488, chrome: 9444 }
 const QUESTION = { flow: 'What runs when checkout is submitted?', ask: 'Is this change risky? Two sentences.' }
@@ -46,12 +48,13 @@ const api = async (path, body) => {
 }
 
 // 2. Real AI answers, kept so every later render shows the same text.
-console.log('Waiting for summaries and labels…')
+console.log('Waiting for summaries and notes…')
+let review
 for (let i = 0; ; i++) {
-  const r = await api('')
+  const r = (review = await api(''))
   if (r.ai.backend !== 'claude' && r.ai.backend !== 'codex') throw new Error('Needs a logged-in claude or codex CLI.')
-  if (r.aiStatus === 'done' && r.labelsStatus === 'done') break
-  if (i > 150) throw new Error(`AI not done after 5 minutes: ${r.aiStatus}, ${r.labelsStatus}`)
+  if (r.aiStatus === 'done' && r.notesStatus === 'done') break
+  if (i > 150) throw new Error(`AI not done after 5 minutes: ${r.aiStatus}, ${r.notesStatus}`)
   await sleep(2000)
 }
 const answersFile = join(WORK, 'answers.json')
@@ -59,7 +62,8 @@ if (args.includes('--fresh') || !fs.existsSync(answersFile)) {
   console.log('Asking the AI the questions in the video…')
   const [flow, ask] = await Promise.all([
     api('/flows', { question: QUESTION.flow }),
-    api('/ask', { file: 'src/auth/session.ts', symbol: 'requireSession', question: QUESTION.ask }),
+    // The change the video points at: the session one, which the commit message never mentions.
+    api('/ask', { file: 'src/auth/session.ts', symbol: review.files.find((f) => f.path === 'src/auth/session.ts').notes?.notes[0]?.title ?? 'Change at line 14', blocks: ['B1'], question: QUESTION.ask }),
   ])
   fs.writeFileSync(answersFile, JSON.stringify({ flow, ask }, null, 2))
 }
@@ -90,7 +94,10 @@ http.createServer(async (req, res) => {
 
 // 4. Headless Chrome, driven over its debugging socket.
 children.push(spawn(CHROME, ['--headless=new', `--remote-debugging-port=${PORT.chrome}`, `--user-data-dir=${join(WORK, 'chrome')}`, '--no-first-run',
-  '--hide-scrollbars', '--force-color-profile=srgb', '--window-size=1920,1080', 'about:blank'], { stdio: 'ignore' }))
+  '--hide-scrollbars', '--force-color-profile=srgb',
+  // A mouse, not a touch screen, in every frame: headless Chrome on Linux reports no hover, and the media emulation
+  // below doesn't reach the app's frame.
+  '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4', '--window-size=1920,1080', 'about:blank'], { stdio: 'ignore' }))
 let tab
 for (let i = 0; i < 60 && !tab; i++) {
   await sleep(250)
@@ -143,9 +150,23 @@ if (errors.length) {
   process.exit(1)
 }
 
-// 6. Encode with macOS's own frameworks.
+// 6. Encode: with ffmpeg when FFMPEG is set, else with macOS's own frameworks.
+const ff = (...a) => execFileSync(FFMPEG, ['-y', '-v', 'error', ...a], { stdio: 'inherit' })
+if (FFMPEG && stills) {
+  const n = fs.readdirSync(out).length
+  ff('-i', join(out, '%05d.png'), '-vf', `scale=480:-1,tile=4x${Math.ceil(n / 4)}`, '-frames:v', '1', join(WORK, 'grid.png'))
+  console.log('Wrote ' + join(WORK, 'grid.png'))
+} else if (FFMPEG) {
+  // Same settings as encode.swift: H.264 at about 2 Mbit/s; a GIF of every 6th frame, 800 px wide, only the app part.
+  ff('-framerate', String(FPS), '-i', join(out, '%05d.png'), '-c:v', 'libx264', '-preset', 'slow', '-b:v', '2000k', '-maxrate', '2600k', '-bufsize', '4000k',
+    '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-movflags', '+faststart', join(WORK, 'demo.mp4'))
+  const [from, to] = gifRange
+  ff('-start_number', String(Math.round(from * FPS)), '-framerate', String(FPS), '-i', join(out, '%05d.png'), '-frames:v', String(Math.round((to - from) * FPS)),
+    '-vf', `select='not(mod(n\\,6))',setpts=N/(${FPS / 6}*TB),scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`,
+    '-r', String(FPS / 6), join(WORK, 'demo.gif'))
+}
 const tool = (name) => { execFileSync('swiftc', ['-O', join(HERE, name + '.swift'), '-o', join(WORK, name)], { stdio: ['ignore', 'ignore', 'inherit'] }); return join(WORK, name) }
-if (stills) {
+if (FFMPEG) { /* done above */ } else if (stills) {
   execFileSync(tool('grid'), [out, join(WORK, 'grid.png')])
   console.log('Wrote ' + join(WORK, 'grid.png'))
 } else {
@@ -153,6 +174,8 @@ if (stills) {
   // mp4: fps, bitrate. gif: source fps, keep every nth frame, width, how much colour change to ignore, start and end second.
   execFileSync(enc, ['mp4', out, join(WORK, 'demo.mp4'), String(FPS), '2000000'], { stdio: 'inherit' })
   execFileSync(enc, ['gif', out, join(WORK, 'demo.gif'), String(FPS), '6', '800', '9', ...gifRange.map(String)], { stdio: 'inherit' })
+}
+if (!stills) {
   for (const f of ['demo.mp4', 'demo.gif']) {
     fs.copyFileSync(join(WORK, f), join(ROOT, 'docs', f))
     console.log(`Wrote docs/${f}: ${(fs.statSync(join(WORK, f)).size / 1e6).toFixed(1)} MB`)
