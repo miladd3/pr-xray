@@ -47,6 +47,11 @@ Don't add ffmpeg or npm packages to the project for this.
 
 8. **Tell the user about the inline player.** If the README plays the video from a `github.com/user-attachments` link, that copy is still the old one. Only the user can replace it, by dragging the new `docs/demo.mp4` into the README editor on github.com.
 9. **Check the website.** `docs/index.html` is the landing page on GitHub Pages and plays `docs/demo.mp4`. Its preview pictures, `docs/site/poster.jpg` (second 17.5) and `docs/site/og.jpg` (second 4.45), are frames from the video, so replace them if those screens changed. Its length is in the text too ("28 seconds").
+10. **Re-export the demo review.** `docs/demo/index.html` is the same review as a read-only page that website visitors can click through. Write it again from the video's data, so it has the same summaries and the saved question:
+
+    ```sh
+    XDG_CACHE_HOME=$PWD/.demo/video/cache node skills/pr-xray/app/pr-xray.mjs main..factory/retry-charges --repo .demo/shop --static docs/demo/index.html
+    ```
 
 Don't commit unless the user asks.
 

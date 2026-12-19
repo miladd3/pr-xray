@@ -6,7 +6,7 @@ Review a GitHub PR, a branch, or your uncommitted changes in a local page: impor
 
 ![pr-xray demo: important files first, why a file changed, why a change was made, and ask about the code](docs/demo.gif)
 
-**[See it in action on the website](https://miladd3.github.io/pr-xray/)**, with the full demo video and an example explanation.
+**[See it in action on the website](https://miladd3.github.io/pr-xray/)**, with the full demo video, or **[open the demo review](https://miladd3.github.io/pr-xray/demo/)** and click around the real page.
 
 ## Quick start
 
