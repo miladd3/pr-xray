@@ -137,16 +137,23 @@ export async function resolveTarget(arg: string | undefined, repoOpt: string | u
   return { repo, base, head }
 }
 
-interface PrInfo { base: string; head: string; headOwner?: string; title?: string }
+interface PrInfo { base: string; head: string; headOwner?: string; title?: string; body?: string }
+
+const MAX_BODY = 4000
+/** The PR description without template comments, cut to what's useful in a prompt. */
+function prBody(body?: string | null): string | undefined {
+  const text = (body ?? '').replace(/<!--[\s\S]*?-->/g, '').trim()
+  return (text.length > MAX_BODY ? `${text.slice(0, MAX_BODY)}\n(cut short)` : text) || undefined
+}
 
 const GH_HINT = 'install GitHub CLI (https://cli.github.com) and run "gh auth login"'
 
 async function prInfo(owner: string, name: string, n: number, url: string): Promise<PrInfo> {
   // 1. gh, if installed and logged in (works for private repos).
-  const gh = await run('gh', ['pr', 'view', url, '--json', 'baseRefName,headRefName,headRepositoryOwner,title'])
+  const gh = await run('gh', ['pr', 'view', url, '--json', 'baseRefName,headRefName,headRepositoryOwner,title,body'])
   if (!gh.missing && gh.code === 0) {
     const j = JSON.parse(gh.out)
-    return { base: j.baseRefName, head: j.headRefName, headOwner: j.headRepositoryOwner?.login, title: j.title }
+    return { base: j.baseRefName, head: j.headRefName, headOwner: j.headRepositoryOwner?.login, title: j.title, body: j.body }
   }
   // 2. GitHub's public API (public repos only, no login).
   let res: Response
@@ -160,7 +167,7 @@ async function prInfo(owner: string, name: string, n: number, url: string): Prom
   }
   if (res.ok) {
     const j = (await res.json()) as any
-    return { base: j.base.ref, head: j.head.ref, headOwner: j.head.repo?.owner?.login, title: j.title }
+    return { base: j.base.ref, head: j.head.ref, headOwner: j.head.repo?.owner?.login, title: j.title, body: j.body }
   }
   const why = res.status === 404 ? 'not found (private repos need gh)' : res.status === 403 || res.status === 429 ? 'GitHub API rate limit reached' : `GitHub API returned ${res.status}`
   const ghState = gh.missing ? 'gh is not installed' : 'gh could not read it (logged in?)'
@@ -202,5 +209,6 @@ async function resolvePr(owner: string, name: string, n: number, url: string, re
   const f = await git(repo, ['fetch', '--quiet', '--no-tags', '--force', remote, `refs/pull/${n}/head:${head}`, `refs/heads/${info.base}:${base}`])
   if (f.code !== 0) throw new UserError(`git fetch of PR #${n} failed: ${lastLine(f.err)}`)
   const fork = info.headOwner && info.headOwner.toLowerCase() !== owner.toLowerCase() ? `${info.headOwner}:` : ''
-  return { repo, base, head, baseLabel: info.base, headLabel: `PR #${n} (${fork}${info.head})`, url }
+  return { repo, base, head, baseLabel: info.base, headLabel: `PR #${n} (${fork}${info.head})`, url,
+    title: info.title || undefined, body: prBody(info.body) }
 }

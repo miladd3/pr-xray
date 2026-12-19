@@ -2,11 +2,11 @@
 
 **AI writes 600-line pull requests. You can't read them all. pr-xray shows you the code that matters.**
 
-Review a GitHub PR, a branch, or your uncommitted changes in a local page: important code in full, boring code summarized in one line, and every name explained on hover. Works with Claude Code, Codex, Cursor, Copilot and other coding agents.
+Review a GitHub PR, a branch, or your uncommitted changes in a local page: important code in full, boring code summarized in one line, and every important change explained on hover. Works with Claude Code, Codex, Cursor, Copilot and other coding agents.
 
-![pr-xray demo: important files first, why a file changed, hover a name for its meaning, ask about it, and trace a checked runtime flow](docs/demo.gif)
+![pr-xray demo: important files first, why a file changed, ask about the code, and trace a checked runtime flow](docs/demo.gif)
 
-**[See it in action on the website](https://miladd3.github.io/pr-xray/)**, with the full demo video and a live hover example.
+**[See it in action on the website](https://miladd3.github.io/pr-xray/)**, with the full demo video and an example explanation.
 
 ## Quick start
 
@@ -72,23 +72,23 @@ AI agents now write a lot of the pull requests. Reviewing them is the slow part.
 ## What's different
 
 - **Important vs boring.** An AI check raises a file to important when it touches money, auth, data or a public API; everything else starts boring. Optional rules in a `factory.yaml` can pin paths you're sure about. Important files are shown in full, and you tick each one off as reviewed. Boring files collapse into a one-line summary.
-- **Why this file?** Every changed file has a *Why was this file changed?* button (or *created*, *deleted*, *moved*). It opens a short explanation in simple words: what this file does for the goal of the change, and what would be missing without it.
-- **Hover labels.** Every name in the code gets a one-word label (`retries`, `validates`, `pays`) and one plain sentence, plus whether this change added, changed or only used it.
-- **Ask per symbol.** Click a name and ask about it. The question goes out with that symbol's code, its callers and callees, and the diff. Answers are saved as review notes.
+- **Why this file?** Above the code, every file says in simple words why it was created or changed, and what would be missing without it. An important new file also lists the behaviors worth knowing, such as limits and edge cases. Click one to jump to its line.
+- **Why this change?** Point at a change in an important file and a card says why it was made: the edge case it handles, the bug it avoids, with an example when that helps. Each explanation quotes a line of code, and pr-xray checks that the line is really there. If it isn't, or the AI wasn't sure, the card says *Likely*. For boring files, click *Explain changes*.
+- **Ask about a change or a file.** The question goes out with the code, the functions around it, who calls them, and the diff. Answers are saved as review notes.
 - **Checked runtime flow.** Ask "what runs when checkout is submitted?" and get a numbered path through the code. Each step names a file and a symbol, and pr-xray checks that the symbol exists there and is called by an earlier step. Unchecked steps are flagged, not hidden.
 
 ## Why not just the GitHub diff or an AI review bot?
 
 - **The GitHub diff** shows every line with the same weight. pr-xray sorts files into important and boring, so your attention goes to auth, money, data and public APIs first.
-- **AI review bots** leave comments you still have to trust. pr-xray keeps you as the reviewer: it explains the code, answers your questions about a symbol, and checks every step of a runtime flow against the real code.
+- **AI review bots** leave comments you still have to trust. pr-xray keeps you as the reviewer: it explains the code, answers your questions about it, and checks every step of a runtime flow against the real code.
 - **Local and private.** It runs on your machine, uses the AI plan you already have (or none, in chat mode), and uploads nothing to a pr-xray service.
 
 ## GitHub Copilot in VS Code (no AI CLI needed)
 
 pr-xray works from Copilot's chat sidebar in agent mode, with nothing else installed. When it finds no `claude` or `codex` CLI, it runs in **chat mode**:
 
-- **Summaries, importance and labels** come from Copilot. pr-xray prints a task file, Copilot reads the diff and writes the answer, and the open page fills in by itself.
-- **Ask and Flow** turn your question into a prompt with the code, callers and diff. Click *Get prompt*, paste it into the Copilot chat, then paste the answer back. Ask answers are saved as review notes. Flow answers are still checked step by step against the code.
+- **Summaries, importance and explanations** come from Copilot. pr-xray prints a task file, Copilot reads the diff and writes the answer, and the open page fills in by itself.
+- **Ask and Flow** turn your question into a prompt with the code and diff. Click *Get prompt*, paste it into the Copilot chat, then paste the answer back. Ask answers are saved as review notes. Flow answers are still checked step by step against the code.
 
 Install the skill into `~/.copilot/skills/pr-xray` (or the repo's `.github/skills/pr-xray`), then in agent mode ask *"review PR https://github.com/acme/shop/pull/42"*. Chat mode works with any AI chat, not only Copilot. Force it with `PR_XRAY_AI=chat`.
 
@@ -118,7 +118,7 @@ node $X clean                                   # stop it and free old reviews, 
 | `--port <n>` | Listen on this port (default 4317, or the next free one) |
 | `--no-open` | Print the URL without opening a browser |
 | `--detach` | Run in the background and exit once the page is ready. `node $X stop` ends it, and it stops by itself after 2 idle hours (`PR_XRAY_IDLE_MINUTES`, `0` = never). Old links still open on the next run. |
-| `--static out.html` | Write one self-contained HTML file with the summaries and labels, to share. Ask and Flow are off in it. |
+| `--static out.html` | Write one self-contained HTML file with the summaries and explanations, to share. Ask and Flow are off in it. |
 
 ## Requirements
 
@@ -131,7 +131,7 @@ node $X clean                                   # stop it and free old reviews, 
 
 - The page is served on `127.0.0.1` only. Nothing is uploaded to a pr-xray service; there isn't one.
 - AI requests go through the official `claude` or `codex` CLI, on your own plan, exactly as if you ran them yourself. pr-xray never reads or stores login tokens. In chat mode pr-xray makes no AI requests at all: you or your chat agent move the text.
-- Its data (notes, labels cache) and the temporary git worktrees live in `~/.cache/pr-xray`. Worktrees are removed when the server stops. The only thing written into your repo is the fetched PR under `refs/pr-xray/`.
+- Its data (notes, AI answers) and the temporary git worktrees live in `~/.cache/pr-xray`. Worktrees are removed when the server stops. The only thing written into your repo is the fetched PR under `refs/pr-xray/`.
 
 ## Supported agents
 
@@ -141,7 +141,7 @@ The skill uses the open [Agent Skills](https://agentskills.io) format, so `npx s
 
 **Does it cost anything?** pr-xray is free and open source. AI features use your existing Claude or ChatGPT plan through their CLIs, so they count toward that plan's usage.
 
-**Which languages get labels and flow checks?** TypeScript/JavaScript, Python and Rust have symbol detection. Other files still show in the diff and get summaries.
+**Which languages work?** Summaries and explanations work for any text file. Flow checks need TypeScript/JavaScript, Python or Rust.
 
 **Can I change what counts as important?** You usually don't need to. With no `factory.yaml`, every file starts as boring and the AI check raises any file that touches money, auth, data or a public API to important. Add a `factory.yaml` to the repo only for paths you're sure about:
 
@@ -165,6 +165,7 @@ Without a logged-in AI CLI, nothing is raised, so every file stays boring unless
 ```sh
 npm install
 npm run demo        # creates .demo/shop with a branch to review
+npm test            # unit tests (Node.js 23+)
 npm run build       # skills/pr-xray/app: pr-xray.mjs + web/ (commit it; the skill runs it. UI rules: FRONTEND.md)
 node skills/pr-xray/app/pr-xray.mjs --repo .demo/shop factory/retry-charges
 ```

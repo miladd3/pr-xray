@@ -1,6 +1,6 @@
 ---
 name: pr-xray
-description: Review code changes in a local web page that shows the important code in full, summarizes the boring parts, and explains each symbol. Works on a GitHub pull request, a branch, or uncommitted changes in the working tree. Use when the user wants to review, understand, approve or merge changes, for example "review PR <link>", "I want to merge this <link>", "review branch X against main", "review my uncommitted changes", or "let me review what you just wrote".
+description: Review code changes in a local web page that shows the important code in full, summarizes the boring parts, and explains why each file and change was made. Works on a GitHub pull request, a branch, or uncommitted changes in the working tree. Use when the user wants to review, understand, approve or merge changes, for example "review PR <link>", "I want to merge this <link>", "review branch X against main", "review my uncommitted changes", or "let me review what you just wrote".
 argument-hint: "[what to review, in plain words: a PR link, a branch, uncommitted changes…]"
 ---
 
@@ -37,7 +37,7 @@ pr-xray opens a local review page for a set of changes. The user reads the page 
 
 3. The page is ready when the output has a line starting with `http://127.0.0.1:`. Give the user that exact URL and tell them:
    - It runs only on their machine. pr-xray uploads nothing itself. AI help comes from their own logged-in `claude` or `codex` CLI, or, without one, from their AI chat (you).
-   - They can hover a name for its label, click it to ask about it, use the Flow tab to trace what runs, and click "Why was this file changed?" above any file for a plain explanation.
+   - Each file says above its code why it was created or changed. They can point at a marked change to see why it was made, ask about a change or a whole file, and use the Flow tab to trace what runs.
    - To stop it later, they run the command printed after `Stop it with:`. It also stops by itself after 2 idle hours. To free disk space and old reviews, they run the same command with `clean` instead of `stop`.
 
    If the output also has a line starting with `pr-xray: chat task:`, you aren't done yet: do step 4.
@@ -46,11 +46,11 @@ pr-xray opens a local review page for a set of changes. The user reads the page 
 
    For uncommitted changes, the page shows them as they were when you ran the command. After more edits, run the command again to get a fresh page.
 
-4. **Chat mode** (only when the output has `pr-xray: chat task: <path>`). No AI CLI is installed, for example when you are GitHub Copilot in VS Code, so you write the page's summaries and labels yourself:
+4. **Chat mode** (only when the output has `pr-xray: chat task: <path>`). No AI CLI is installed, for example when you are GitHub Copilot in VS Code, so you write the page's summaries and explanations yourself:
 
-   1. Give the user the URL first and say the summaries and labels appear on the page in a minute.
+   1. Give the user the URL first and say the summaries and explanations appear on the page in a minute.
    2. Read the task file at `<path>`. If your file tools can't open files outside the workspace, read it with `cat <path>` in the terminal.
-   3. Do what it says: write one JSON file with an overview; for every changed file a summary, a risk flag and a simple-words "why" (why the change needed that file); and a label for every listed symbol. Write it to the answer path the task names. If you can't write there, write it anywhere you're allowed to.
+   3. Do what it says: write one JSON file with an overview; for every changed file a summary, a risk flag and a simple-words "why" (why the change needed that file); key behaviors for important new files; and notes that explain the numbered change blocks of important edited files. Copy each note's "evidence" line exactly from the code: pr-xray checks it. Write it to the answer path the task names. If you can't write there, write it anywhere you're allowed to.
    4. Run the `load` command the task gives. If you wrote the answer somewhere else, add that file's path at the end. If the command prints `pr-xray: error:`, fix the JSON as it says and run it again. If the answer file is inside the repo, delete it once loading succeeds.
    5. When it prints `loaded summaries for …`, tell the user the page has updated by itself and how many files are now marked important.
 
@@ -85,4 +85,4 @@ pr-xray prints one line starting with `pr-xray: error:`. Pass it on to the user 
 | `needs Node.js 20` | Install Node.js 20 or newer. |
 | `no review with key` (from `load`) | The server was stopped. Start the review again with the same arguments, then run `load` again. |
 
-If the output says `AI: off`, `PR_XRAY_AI=none` is set. The page still works (the diff, the important/boring split and the code view), but nothing gets summarized or labeled.
+If the output says `AI: off`, `PR_XRAY_AI=none` is set. The page still works (the diff, the important/boring split and the code view), but nothing gets summarized or explained.

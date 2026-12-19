@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { storeFile } from './paths.ts'
-import type { AskMessage, AskThread, FileClass, Flow, FlowStep, ReviewRef } from '../shared/types.ts'
+import type { AskMessage, AskTarget, AskThread, FileClass, Flow, FlowStep, ReviewRef } from '../shared/types.ts'
 
 interface FileState { override?: FileClass; reviewed?: boolean }
 interface ThreadRec extends AskThread { reviewKey: string; sessionId?: string }
@@ -95,9 +95,9 @@ export function publicThreadById(id: number): AskThread {
   return publicThread(data.threads.find((x) => x.id === id)!)
 }
 
-export function createThread(reviewKey: string, file: string, symbol: string): number {
+export function createThread(reviewKey: string, { file, symbol, blocks }: AskTarget): number {
   const id = ++data.seq
-  data.threads.push({ id, reviewKey, file, symbol, messages: [], updatedAt: now() })
+  data.threads.push({ id, reviewKey, file, symbol, ...(blocks?.length ? { blocks } : {}), messages: [], updatedAt: now() })
   save()
   return id
 }
@@ -148,7 +148,7 @@ export function prune(days: number): { reviews: number; answers: number } {
   }
   for (const k of old) {
     delete data.refs[k]; delete data.seen[k]; delete data.fileState[k]
-    for (const c of Object.keys(data.cache)) if (c === `overview:${k}` || c.startsWith(`why:${k}:`)) delete data.cache[c]
+    for (const c of Object.keys(data.cache)) if (c === `overview:${k}` || c === `noted:${k}` || c.startsWith(`why:${k}:`)) delete data.cache[c]
   }
   data.threads = data.threads.filter((t) => !old.has(t.reviewKey))
   data.flows = data.flows.filter((f) => !old.has(f.reviewKey))

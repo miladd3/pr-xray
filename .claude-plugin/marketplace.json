@@ -8,7 +8,7 @@
     {
       "name": "pr-xray",
       "source": "./",
-      "description": "Review a PR, branch or uncommitted changes in a local page: important code in full, boring code summarized, every symbol explained."
+      "description": "Review a PR, branch or uncommitted changes in a local page: important code in full, boring code summarized, every important change explained."
     }
   ]
 }

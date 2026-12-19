@@ -2,10 +2,9 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useReview, useFileView } from '@/composables/useReview'
-import { useHover } from '@/composables/useHover'
 import { useAsk } from '@/composables/useAsk'
 import { useFlows } from '@/composables/useFlows'
-import { useWhy } from '@/composables/useWhy'
+import { useExplain } from '@/composables/useExplain'
 import ReviewHeader from '@/components/ReviewHeader.vue'
 import FileList from '@/components/FileList.vue'
 import FileHeader from '@/components/FileHeader.vue'
@@ -13,22 +12,21 @@ import FlowPanel from '@/components/FlowPanel.vue'
 import AskPanel from '@/components/AskPanel.vue'
 import CodeView from '@/components/CodeView.vue'
 import TabBar from '@/components/TabBar.vue'
-import WhyModal from '@/components/WhyModal.vue'
-import type { FlowStep } from '@shared/types'
+import FileWhy from '@/components/FileWhy.vue'
+import BaseModal from '@/components/BaseModal.vue'
+import ChatHandoff from '@/components/ChatHandoff.vue'
 import { READ_ONLY_MESSAGE } from '@/lib/http'
+import { whyTitle } from '@/lib/why'
+import type { FlowStep } from '@shared/types'
 
 const route = useRoute()
 const router = useRouter()
-const { review, error, loading, important, boring, reviewedCount, checking, open, update, retryAi, learnWhy } = useReview()
+const { review, error, loading, important, boring, reviewedCount, checking, open, update, retryAi, learn } = useReview()
 const key = () => review.value?.key
 const fileView = useFileView(key)
-const hover = useHover(key)
 const ask = useAsk(key)
 const flows = useFlows(key)
-const why = useWhy(key, (path, text) => {
-  learnWhy(path, text)
-  if (why.file.value?.path === path) why.file.value = { ...why.file.value, why: text }
-})
+const explain = useExplain(key, learn)
 
 const codeView = ref<InstanceType<typeof CodeView>>()
 const selectedPath = computed(() => (route.query.file as string | undefined) ?? important.value[0]?.path ?? review.value?.files[0]?.path)
@@ -38,29 +36,32 @@ const readOnly = computed(() => !!review.value?.readOnly)
 const aiBlocked = computed(() => (readOnly.value ? READ_ONLY_MESSAGE : review.value?.ai.enable ?? null))
 /** No AI CLI: Ask and Flow hand the user a prompt for their own AI chat. */
 const chatMode = computed(() => !readOnly.value && review.value?.ai.backend === 'chat')
-const noLabelReason = computed(() => {
+/** What the review's AI passes are still writing about the open file. Notes are only written for important files. */
+const writing = computed(() => {
   const r = review.value
-  if (r?.ai.enable) return r.ai.enable
-  if (readOnly.value) return 'No label for this name in the saved copy.'
-  if (chatMode.value) return r?.labelsStatus === 'waiting' ? 'Labels appear once your AI chat has written them.' : 'No label for this name.'
-  return undefined
+  const busy = (s?: string) => s === 'pending' || s === 'waiting'
+  return { why: busy(r?.aiStatus), notes: busy(r?.aiStatus) || (busy(r?.notesStatus) && selected.value?.class === 'important') }
 })
+const byKind = <T>(get: (kind: 'why' | 'notes', path: string) => T) => computed(() => {
+  const path = selected.value?.path ?? ''
+  return { why: get('why', path), notes: get('notes', path) }
+})
+const explainBusy = byKind(explain.isBusy)
+const explainError = computed(() => {
+  const path = selected.value?.path ?? ''
+  const r = review.value
+  // The review's own notes pass failed, and nobody asked again for this file.
+  const failed = r?.notesStatus === 'error' && selected.value?.class === 'important' ? r.notesError ?? null : null
+  return { why: explain.errorOf('why', path) ?? (r?.aiStatus === 'error' ? r.aiError ?? null : null), notes: explain.errorOf('notes', path) ?? failed }
+})
+/** The file whose code is on screen: the selected one, once its code has loaded. */
+const shownFile = computed(() => review.value?.files.find((f) => f.path === fileView.view.value?.path))
 let pendingLine: number | null = null
 
-// The name being asked about stays highlighted in the code it came from.
 // Phone layout: the sidebar is a drawer and Ask is a bottom sheet.
 const drawerOpen = ref(false)
 const notesOpen = ref(false)
 const sheetOpen = computed(() => !!ask.active.value || notesOpen.value)
-
-// The label is shown in the Ask header, so touch screens (no hover) still get it.
-const activeLabel = ref<{ word: string; sentence: string } | null>(null)
-watch(() => ask.active.value, async (a) => {
-  activeLabel.value = null
-  if (!a) return
-  const info = await hover.get(a.file, a.symbol, !aiBlocked.value).catch(() => null)
-  if (ask.active.value === a) activeLabel.value = info?.label ?? null
-})
 
 function closeAsk() {
   ask.active.value = null
@@ -70,9 +71,6 @@ function dismissSheet() {
   ask.active.value = null
   notesOpen.value = false
 }
-
-const activeSymbol = computed(() =>
-  ask.active.value && ask.active.value.file === fileView.view.value?.path ? ask.active.value.symbol : null)
 
 const tab = computed({
   get: () => (route.query.tab === 'flow' ? 'flow' : 'files'),
@@ -97,9 +95,6 @@ watch(() => fileView.view.value, async () => {
   codeView.value?.revealLine(pendingLine)
   pendingLine = null
 })
-// Labels arrive in the background: drop cached "no label" hovers when the pass finishes.
-watch(() => review.value?.labelsStatus, (s) => s === 'done' && hover.clear())
-
 onMounted(async () => {
   await open(String(route.params.key))
   if (review.value) {
@@ -111,10 +106,6 @@ onMounted(async () => {
 
 function gotoStep(s: FlowStep) {
   if (s.exists) select(s.file, s.line)
-}
-
-function showWhy() {
-  if (selected.value) why.show(selected.value, { chat: chatMode.value, canAsk: !aiBlocked.value })
 }
 
 function toggleClass() {
@@ -190,9 +181,19 @@ function toggleClass() {
             v-if="selected"
             :file="selected"
             :readonly="readOnly"
-            @why="showWhy"
             @toggle-class="toggleClass"
             @toggle-reviewed="update({ path: selected.path, reviewed: !selected.reviewed })"
+          />
+          <FileWhy
+            v-if="selected"
+            :file="selected"
+            :pending="writing"
+            :busy="explainBusy"
+            :error="explainError"
+            :unavailable="aiBlocked"
+            @explain="(kind) => explain.explain(kind, selected!, { chat: chatMode })"
+            @reveal="(line) => codeView?.revealLine(line)"
+            @ask="ask.focus({ file: selected.path, symbol: '' })"
           />
           <div v-else-if="selectedPath" class="review-view-unchanged">
             <code>{{ selectedPath }}</code> isn't changed by this branch. It's shown for context.
@@ -203,10 +204,9 @@ function toggleClass() {
             ref="codeView"
             class="review-view-code"
             :file="fileView.view.value"
-            :resolve-hover="(s, g) => hover.get(fileView.view.value!.path, s, g)"
-            :active-symbol="activeSymbol"
-            :no-label-reason="noLabelReason"
-            @ask="(s) => ask.focus(fileView.view.value!.path, s)"
+            :notes="shownFile?.notes"
+            :pending="writing.notes"
+            @ask="(blocks, title) => ask.focus({ file: fileView.view.value!.path, symbol: title, blocks })"
           />
         </main>
 
@@ -218,7 +218,7 @@ function toggleClass() {
           :sending="ask.sending.value"
           :pending-question="ask.pendingQuestion.value"
           :focus-request="ask.focusRequest.value"
-          :label="activeLabel"
+          :open-file="selectedPath"
           :disabled-reason="aiBlocked"
           :chat-mode="chatMode"
           :handoff="ask.handoff.value"
@@ -232,15 +232,22 @@ function toggleClass() {
         />
       </div>
 
-      <WhyModal
-        :file="why.file.value"
-        :loading="why.loading.value"
-        :error="why.error.value"
-        :prompt="why.prompt.value"
-        :unavailable="readOnly ? 'This saved copy has no explanation for this file.' : aiBlocked"
-        @close="why.close"
-        @save-answer="why.saveAnswer"
-      />
+      <BaseModal
+        :open="!!explain.handoff.value"
+        :title="explain.handoff.value ? `${whyTitle(explain.handoff.value.file)}: ask your AI chat` : ''"
+        @close="explain.cancel"
+      >
+        <ChatHandoff
+          v-if="explain.handoff.value"
+          :key="explain.handoff.value.prompt"
+          :prompt="explain.handoff.value.prompt"
+          answer-hint="answer"
+          :saving="explain.isBusy(explain.handoff.value.kind, explain.handoff.value.file.path)"
+          :error="explain.errorOf(explain.handoff.value.kind, explain.handoff.value.file.path)"
+          @save="explain.saveAnswer"
+          @cancel="explain.cancel"
+        />
+      </BaseModal>
     </template>
   </div>
 </template>
@@ -314,6 +321,7 @@ function toggleClass() {
   .review-view-mobilebar { position: sticky; top: 0; z-index: 1; }
   .review-view-body { display: block; }
   .review-view-code { height: auto; }
+  .review-view-code :deep(.code-view-editor),
   .review-view-code :deep(.cm-editor) { height: auto; }
 
   .review-view-sidebar {

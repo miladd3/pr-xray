@@ -12,7 +12,7 @@ export type Priority = 'interactive' | 'background'
 export interface AgentCall {
   prompt: string
   cwd: string
-  /** 'fast' for labels and summaries, 'smart' for ask and flow. */
+  /** 'fast' for summaries and notes, 'smart' for ask and flow. */
   tier: 'fast' | 'smart'
   /** Let the agent read files in `cwd`. Without it, all context is in the prompt. */
   readFiles?: boolean
@@ -148,6 +148,8 @@ async function execClaude<T>(call: AgentCall): Promise<AgentResult<T>> {
     '-p',
     '--output-format', 'json',
     '--model', model,
+    // Summaries and notes don't need long thinking, which would cost several times the answer itself.
+    ...(call.tier === 'fast' ? ['--effort', 'low'] : []),
     '--setting-sources', '',
     '--strict-mcp-config',
     '--tools', tools.join(','),
@@ -173,7 +175,7 @@ async function execClaude<T>(call: AgentCall): Promise<AgentResult<T>> {
   }
   const u = parsed.usage ?? {}
   const tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
-  log(`claude ${model} ${call.priority} ${Date.now() - started}ms ${tokens} tok`)
+  log(`claude ${model} ${call.priority} ${Date.now() - started}ms ${tokens} tok (${u.output_tokens ?? 0} out, ${u.cache_read_input_tokens ?? 0} cached)`)
   let data = parsed.structured_output
   if (call.schema && data === undefined) data = parseStructured(text, 'claude')
   return { text, data: data as T, sessionId: parsed.session_id, tokens }

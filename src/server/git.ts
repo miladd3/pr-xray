@@ -65,7 +65,7 @@ export async function fileAt(repo: string, sha: string, path: string): Promise<s
 /** The diff of the whole change, leaving out `exclude` (e.g. generated files). */
 export async function unifiedDiff(repo: string, from: string, to: string, exclude: string[] = [], context = 3): Promise<string> {
   const pathspec = exclude.length ? ['--', '.', ...exclude.map((p) => `:(exclude,literal)${p}`)] : []
-  return git(repo, ['diff', '-M', `-U${context}`, from, to, ...pathspec])
+  return git(repo, ['-c', 'core.quotepath=false', 'diff', '-M', `-U${context}`, from, to, ...pathspec])
 }
 
 /** Paths that `.gitattributes` at commit `sha` marks `linguist-generated` (build output, bundles, lockfiles). */

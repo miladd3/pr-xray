@@ -1,7 +1,7 @@
 import { computed, onUnmounted, ref, shallowRef } from 'vue'
 import { getJson, patchJson, postJson, query } from '@/lib/http'
 import { useBusy } from './useBusy'
-import type { FileClass, FileView, Review } from '@shared/types'
+import type { ChangedFile, FileClass, FileView, Review } from '@shared/types'
 
 export function useReview() {
   const review = ref<Review | null>(null)
@@ -18,9 +18,9 @@ export function useReview() {
     clearTimeout(timer)
     const r = review.value
     if (!r) return
-    const busy = r.aiStatus === 'pending' || r.labelsStatus === 'pending'
+    const busy = r.aiStatus === 'pending' || r.notesStatus === 'pending'
     // Chat mode: the chat agent may load its summaries any time; check now and then.
-    const waiting = r.aiStatus === 'waiting' || r.labelsStatus === 'waiting'
+    const waiting = r.aiStatus === 'waiting' || r.notesStatus === 'waiting'
     if (!busy && !waiting) return
     timer = setTimeout(async () => {
       try {
@@ -48,13 +48,13 @@ export function useReview() {
     poll()
   }
 
-  /** A file's "why" arrived after the review loaded: show it without a reload. */
-  function learnWhy(path: string, why: string) {
+  /** An explanation asked for by hand arrived: show it without a reload. */
+  function learn(path: string, patch: Partial<ChangedFile>) {
     const f = review.value?.files.find((x) => x.path === path)
-    if (f) f.why = why
+    if (f) Object.assign(f, patch)
   }
 
-  return { review, error, loading, important, boring, reviewedCount, checking, open, update, retryAi, learnWhy }
+  return { review, error, loading, important, boring, reviewedCount, checking, open, update, retryAi, learn }
 }
 
 export function useFileView(key: () => string | undefined) {

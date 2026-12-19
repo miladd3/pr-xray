@@ -17,10 +17,8 @@ export const READ_ONLY_MESSAGE = 'This is a saved copy of the review. Ask, Flow 
 function fromBaked<T>(method: string, path: string): T {
   if (method !== 'GET') throw new HttpError(405, READ_ONLY_MESSAGE)
   const url = new URL(path, 'http://x')
-  url.searchParams.delete('generate') // labels can't be generated in a saved copy
   const k = url.pathname + (url.searchParams.size ? `?${url.searchParams}` : '')
   if (k in baked!.responses) return baked!.responses[k] as T
-  if (url.pathname.endsWith('/hover')) return null as T
   throw new HttpError(404, 'Not included in this saved copy.')
 }
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pr-xray: see the code that matters in AI-written pull requests</title>
-<meta name="description" content="Review AI-written pull requests in a local page: important code in full, boring code in one line, and every name explained on hover. Free and open source.">
+<meta name="description" content="Review AI-written pull requests in a local page: important code in full, boring code in one line, and every important change explained on hover. Free and open source.">
 <link rel="canonical" href="https://miladd3.github.io/pr-xray/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://miladd3.github.io/pr-xray/">
@@ -60,7 +60,7 @@ h1 .w{background:#fff;color:#15171b}h1 .b{background:#2b3fcf}
 video{display:block;width:100%;aspect-ratio:16/9;margin-top:40px;background:var(--ink);border:1px solid var(--line)}
 .two{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:clamp(32px,5vw,80px);align-items:start}
 
-/* hover demo */
+/* change demo */
 .code{position:relative;border:1px solid var(--line)}
 .code header{display:flex;justify-content:space-between;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line);font:600 15px Mono,monospace}
 .code header span{color:#c4352a}@media(prefers-color-scheme:dark){.code header span{color:#ff7a6b}}
@@ -68,10 +68,8 @@ video{display:block;width:100%;aspect-ratio:16/9;margin-top:40px;background:var(
 .code pre div{padding:0 18px;width:max-content;min-width:100%}
 .code .a{background:var(--add)}
 .k{color:var(--key)}.s{color:var(--str)}.n{color:var(--num)}
-.sym{font:inherit;color:var(--link);background:none;border:0;padding:0;line-height:1.3;cursor:help;text-decoration:underline;text-underline-offset:4px}
-.sym[aria-expanded=true]{background:var(--blue);color:#fff}
-.card{position:absolute;z-index:2;width:min(340px,calc(100% - 24px));background:var(--blue);color:#fff;padding:14px 18px 16px;font-size:16px;line-height:1.45;pointer-events:none}
-.card b{font:750 20px Mono,monospace;margin-right:8px}.card code{font-size:14px;color:#dfe4ff}.card p{margin-top:6px}
+.card{margin:0 18px 18px;border:2px solid var(--blue);padding:14px 18px 16px;font-size:16px;line-height:1.5}
+.card p{margin:6px 0 10px}.card code{display:block;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 
 /* flow */
 .flow{background:var(--soft)}
@@ -99,7 +97,7 @@ footer{background:#15171b;color:#c9cdd4;padding:28px 0;font-size:16px}footer .wr
   <nav aria-label="Main"><a class="logo" href="#hero"><b aria-hidden="true">X</b>pr-xray</a><a class="opt" href="#demo">Demo</a><a href="#install">Install</a><a href="https://github.com/miladd3/pr-xray">GitHub</a></nav>
   <main class="pitch">
     <h1><span class="w">AI wrote 600 lines.</span><span class="b">See what matters.</span></h1>
-    <p>pr-xray opens a pull request in a local page. Important code is shown in full, boring code in one line, and every name is explained on hover.</p>
+    <p>pr-xray opens a pull request in a local page. Important code is shown in full, boring code in one line, and every important change is explained on hover.</p>
     <div class="cmd"><code>npx skills add miladd3/pr-xray</code><button type="button" data-copy="npx skills add miladd3/pr-xray">Copy</button></div>
   </main>
   <input class="scrub" type="range" min="0" max="100" value="62" aria-label="Move the x-ray beam across the code">
@@ -113,10 +111,10 @@ footer{background:#15171b;color:#c9cdd4;padding:28px 0;font-size:16px}footer .wr
 </div></section>
 
 <section style="padding-top:0"><div class="wrap two">
-  <div><h2>Hover any underlined name</h2>
-  <p class="lead">Each one gets a one-word label and one plain sentence. Try it here: these are the labels pr-xray wrote for this file.</p>
-  <p class="lead">In the app you can click a name and ask about it. Your question goes out with its code, its callers and the diff, and the answer is saved as a review note.</p></div>
-  <div class="code"><header>src/billing/charge.ts <span>Important</span></header><pre tabindex="0" aria-label="Code sample"><div class="a"><span class="k">export</span> <span class="k">async</span> <span class="k">function</span> <button type="button" class="sym">chargeCard</button>(</div><div class="a">  req: <button type="button" class="sym">PaymentRequest</button>,</div><div class="a">  policy: <button type="button" class="sym">RetryPolicy</button> = <button type="button" class="sym">DEFAULT_RETRY</button>,</div><div class="a">): Promise&lt;<button type="button" class="sym">PaymentResult</button>&gt; {</div><div class="a">  <span class="k">const</span> idempotencyKey = req.idempotencyKey ?? <span class="s">`charge-${req.orderId}`</span></div><div class="a">  <span class="k">let</span> attempt = <span class="n">0</span></div><div class="a">  <span class="k">while</span> (<span class="k">true</span>) {</div><div class="a">    attempt++</div><div class="a">    <span class="k">try</span> {</div><div class="a">      <span class="k">const</span> charge = <span class="k">await</span> <button type="button" class="sym">createStripeCharge</button>({ ...req, idempotencyKey })</div><div class="a">      <span class="k">return</span> { ok: <span class="k">true</span>, chargeId: charge.id, retryCount: attempt - <span class="n">1</span> }</div><div class="a">    } <span class="k">catch</span> (err) {</div><div class="a">      <span class="k">if</span> (<button type="button" class="sym" data-main>shouldRetry</button>(err, attempt, policy)) {</div><div class="a">        <span class="k">await</span> <button type="button" class="sym">sleep</button>(<button type="button" class="sym">backoffDelay</button>(attempt, policy))</div><div class="a">        <span class="k">continue</span></div><div class="a">      }</div><div class="a">      <span class="k">if</span> (err <span class="k">instanceof</span> GatewayError) {</div><div class="a">        <span class="k">return</span> { ok: false, error: err.message, retryCount: attempt - <span class="n">1</span> }</div><div class="a">      }</div><div class="a">      <span class="k">throw</span> err</div><div class="a">    }</div><div class="a">  }</div><div class="a">}</div></pre><div class="card" id="card" role="status" hidden></div></div>
+  <div><h2>Point at a change to see why</h2>
+  <p class="lead">Not what the code says, but the reason it's there: the edge case it handles, or the bug it avoids. This is what pr-xray wrote about the change in this file.</p>
+  <p class="lead">Each explanation quotes a line of code, and pr-xray checks that the line is really there. You can ask about any change or file, and the answer is saved as a review note.</p></div>
+  <div class="code"><header>src/auth/session.ts <span>Important</span></header><pre tabindex="0" aria-label="Code sample"><div><span class="k">export</span> <span class="k">function</span> requireSession(token) {</div><div>  <span class="k">const</span> s = token ? getSession(token) : undefined</div><div>  <span class="k">if</span> (!s) <span class="k">throw</span> <span class="k">new</span> Error(<span class="s">'unauthorized'</span>)</div><div class="a">  // keep long checkouts alive while payment retries run</div><div class="a">  s.expiresAt = Math.max(s.expiresAt, Date.now() + <span class="n">5</span> * <span class="n">60_000</span>)</div><div>  <span class="k">return</span> s</div><div>}</div></pre><div class="card"><b>Extends session expiry during long checkouts</b><p>Each time a session is checked, it is kept alive for at least 5 more minutes. This stops a long checkout from timing out during payment retries. The commit list does not mention it, so confirm it is wanted.</p><code>s.expiresAt = Math.max(s.expiresAt, Date.now() + 5 * 60_000)</code></div></div>
 </div></section>
 
 <section class="flow"><div class="wrap">
@@ -139,10 +137,10 @@ footer{background:#15171b;color:#c9cdd4;padding:28px 0;font-size:16px}footer .wr
   <h2>You stay the reviewer</h2>
   <dl>
     <div><dt>Important or boring</dt><dd>An AI check marks a file important when it touches money, auth, data or a public API. You can switch any file yourself, or pin paths with a rule.</dd></div>
-    <div><dt>Why this file?</dt><dd>Every changed file can explain, in simple words, what it does for the change and what would be missing without it.</dd></div>
+    <div><dt>Why this file?</dt><dd>Every file says, in simple words, why it was created or changed and what would be missing without it.</dd></div>
     <div><dt>On your machine</dt><dd>The page runs on 127.0.0.1 and there is no pr-xray service. AI requests go through your own Claude Code or Codex login.</dd></div>
     <div><dt>No extra bill</dt><dd>pr-xray is free and open source. The AI features count toward the plan you already have. With GitHub Copilot in VS Code, it works through the chat.</dd></div>
-    <div><dt>Languages</dt><dd>Labels and flow checks work for TypeScript, JavaScript, Python and Rust. Other files still get a diff and a summary.</dd></div>
+    <div><dt>Languages</dt><dd>Summaries and explanations work for any text file. Flow checks work for TypeScript, JavaScript, Python and Rust.</dd></div>
   </dl>
 </div></section>
 
@@ -328,18 +326,6 @@ if(still)setX(62);else{setX(0);const t0=performance.now()+350;requestAnimationFr
 const video=$('video'); let auto=false, stopped=false
 video.addEventListener('pause',()=>{if(!auto)stopped=true;auto=false})
 if(!still)new IntersectionObserver(([e])=>{if(e.isIntersecting){if(!stopped)video.play().catch(()=>{})}else if(!video.paused){auto=true;video.pause()}},{threshold:.5}).observe(video)
-
-// Labels
-const LABELS={"PaymentRequest":["dto","Input for a charge: order, amount in cents, currency, card token, and optional idempotency key."],"PaymentResult":["result","Outcome of a charge attempt: success flag, charge ID or error, and number of retries."],"RetryPolicy":["config","Retry settings: maximum attempts, base backoff delay in milliseconds, and retryable HTTP status codes."],"DEFAULT_RETRY":["config","Default retry policy: three attempts, 200 ms base delay, retrying on 502, 503, and 504."],"chargeCard":["charges","Charges a card, retrying gateway errors with a stable idempotency key and reporting the retry count."],"createStripeCharge":["posts","Posts a charge to Stripe with the idempotency key header, throwing GatewayError on non-OK responses."],"shouldRetry":["decides","Returns true when the error is a retryable gateway status and attempts remain under the limit."],"backoffDelay":["computes","Computes exponential backoff delay for an attempt, plus random jitter up to the base delay."],"sleep":["waits","Returns a promise that resolves after the given number of milliseconds."]}, card=$('#card'), box=$('.code'); let open
-function show(b){open?.setAttribute('aria-expanded','false');open=b;b.setAttribute('aria-expanded','true')
-  const [word,text]=LABELS[b.textContent], w=document.createElement('b'), c=document.createElement('code'), p=document.createElement('p')
-  w.textContent=word;c.textContent=b.textContent;p.textContent=text;card.replaceChildren(w,c,p);card.hidden=false
-  const r=b.getBoundingClientRect(), o=box.getBoundingClientRect()
-  card.style.top=r.bottom-o.top+4+'px';card.style.left=Math.max(11,Math.min(r.left-o.left,o.width-card.offsetWidth-13))+'px'}
-for(const b of document.querySelectorAll('.sym')){b.setAttribute('aria-expanded','false');for(const e of ['pointerenter','focus','click'])b.addEventListener(e,()=>show(b))}
-const first=[...document.querySelectorAll('.sym')].find((b)=>b.textContent==='shouldRetry'&&b.dataset.main!==undefined)
-document.fonts.ready.then(()=>first&&show(first));addEventListener('resize',()=>open&&show(open))
-$('.code pre').addEventListener('scroll',()=>open&&show(open),{passive:true})
 
 for(const b of document.querySelectorAll('[data-copy]'))b.addEventListener('click',async()=>{
   try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'}catch{getSelection().selectAllChildren(b.previousElementSibling);b.textContent='Selected'}

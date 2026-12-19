@@ -1,4 +1,4 @@
-// `--static out.html`: one self-contained file with the review, summaries and labels baked in.
+// `--static out.html`: one self-contained file with the review, summaries and notes baked in.
 // The UI reads the baked responses instead of calling the server; Ask, Flow and review marks are disabled.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -28,7 +28,7 @@ function inlineUi(dist: string): string {
 
 export async function writeStatic(ref: ReviewRef, dist: string, out: string, progress: (msg: string) => void) {
   let r = await review.openReview(ref)
-  if (r.aiStatus === 'pending' || r.labelsStatus === 'pending') progress('waiting for AI summaries and labels…')
+  if (r.aiStatus === 'pending' || r.notesStatus === 'pending') progress('waiting for AI summaries and notes…')
   await review.settled(r.key)
   r = review.getReview(r.key)
   const k = r.key
@@ -37,11 +37,7 @@ export async function writeStatic(ref: ReviewRef, dist: string, out: string, pro
   responses[`/reviews/${k}/threads`] = review.listThreads(k)
   responses[`/reviews/${k}/flows`] = review.listFlows(k)
   for (const f of r.files) {
-    const view = await review.fileView(k, f.path)
-    responses[`/reviews/${k}/file?${new URLSearchParams({ path: f.path })}`] = view
-    for (const sym of view.knownSymbols) {
-      responses[`/reviews/${k}/hover?${new URLSearchParams({ file: f.path, symbol: sym })}`] = await review.hover(k, f.path, sym, false)
-    }
+    responses[`/reviews/${k}/file?${new URLSearchParams({ path: f.path })}`] = await review.fileView(k, f.path)
   }
   const payload = JSON.stringify({ key: k, responses }).replace(/</g, '\\u003c')
   const html = inlineUi(dist).replace('<head>', `<head>\n<script>window.__PR_XRAY_STATIC__=${payload}</script>`)

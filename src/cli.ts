@@ -35,7 +35,7 @@ Usage (inside a git repo):
   ${NAME} stop                 stop a server started with --detach (it also stops by itself after ${IDLE_MINUTES} idle minutes)
   ${NAME} clean                stop the server, drop reviews and AI answers unused for ${CLEAN_DAYS} days (--days <n>),
                                PR clones, and pr-xray's git refs in the repos it reviewed. --all removes everything
-  ${NAME} load <key> [<file>]  load the summaries and labels your AI chat wrote for a review (chat mode, see below);
+  ${NAME} load <key> [<file>]  load the summaries and notes your AI chat wrote for a review (chat mode, see below);
                                reads <file> if given, else the answer file the chat task names
 
 Options:
@@ -49,7 +49,7 @@ Options:
   -h, --help         print this help
 
 AI: uses \`claude\` if logged in, else \`codex\` if logged in, else your own AI chat (chat mode, e.g. GitHub
-Copilot in VS Code): pr-xray prints a task file for the chat agent to fill with summaries and labels, and the
+Copilot in VS Code): pr-xray prints a task file for the chat agent to fill with summaries and notes, and the
 page's Ask and Flow give you prompts to paste into your chat. PR_XRAY_AI=claude|codex|chat|none forces one.
 Data and worktrees live in ${cacheDir}. The server listens on ${HOST} only.`
 
@@ -219,7 +219,7 @@ function aiLine(r: Review) {
   return `AI: ${b} (your own logged-in CLI)`
 }
 
-/** Chat mode: where the chat agent's task is, while the summaries and labels are missing. */
+/** Chat mode: where the chat agent's task is, while the summaries and notes are missing. */
 function chatTaskLine(r: Review) {
   return r.ai.task ? `chat task: ${r.ai.task} (AI chat agent: read it, write the answer file it names, then run the command it gives)` : undefined
 }
@@ -232,7 +232,7 @@ async function loadAnswer(key: string, file?: string) {
     try { given = { text: readFileSync(from, 'utf8'), from } } catch { throw new UserError(`can't read ${from}`) }
   }
   const s = await runningServer()
-  let out: { files: number; labels: number; important: number }
+  let out: { files: number; notes: number; important: number }
   if (s) out = await api(s.url, `/api/reviews/${encodeURIComponent(key)}/chat-answer`, given ?? {})
   else {
     process.env.PR_XRAY_QUIET = '1'
@@ -249,7 +249,7 @@ async function loadAnswer(key: string, file?: string) {
       tidy()
     }
   }
-  say(`loaded summaries for ${plural(out.files, 'file')} and ${plural(out.labels, 'label')}; ${plural(out.important, 'file')} ${out.important === 1 ? 'is' : 'are'} important.`)
+  say(`loaded summaries for ${plural(out.files, 'file')} and ${plural(out.notes, 'note')} on the changes; ${plural(out.important, 'file')} ${out.important === 1 ? 'is' : 'are'} important.`)
   say(s ? 'the open page updates by itself.' : 'no server is running; start the review again to see them.')
 }
 
@@ -343,8 +343,8 @@ async function main() {
     const { detectBackend, tidy } = await serverModules()
     const { writeStatic } = await import('./static.ts')
     const backend = await detectBackend()
-    if (backend === 'none') say('AI: off, so the file has no summaries or labels.')
-    if (backend === 'chat') say('AI: your AI chat. The file has the summaries and labels only if your chat already wrote them (see the chat task of a live review).')
+    if (backend === 'none') say('AI: off, so the file has no summaries or notes.')
+    if (backend === 'chat') say('AI: your AI chat. The file has the summaries and notes only if your chat already wrote them (see the chat task of a live review).')
     try {
       const { bytes, review: r } = await writeStatic(ref, DIST, out, say)
       if (r.aiStatus === 'error') say(`AI summary failed: ${r.aiError}`)

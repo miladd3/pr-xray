@@ -1,7 +1,7 @@
 {
   "name": "pr-xray",
   "version": "0.1.2",
-  "description": "Review AI-written pull requests locally: important code in full, boring code summarized, every symbol explained on hover.",
+  "description": "Review AI-written pull requests locally: important code in full, boring code summarized, every important change explained on hover.",
   "keywords": [
     "code-review",
     "pull-request",
@@ -28,6 +28,7 @@
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
     "demo": "bash scripts/make-demo.sh",
+    "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc --noEmit -p . && vue-tsc --noEmit -p web",
     "prepack": "npm run build"
   },

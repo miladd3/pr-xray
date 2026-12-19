@@ -11,12 +11,12 @@ const title = computed(() => props.review.commits.at(-1)?.subject ?? props.revie
 const aiState = computed(() => {
   const r = props.review
   if (r.aiStatus === 'off') return 'off'
-  if (r.aiStatus === 'waiting' || r.labelsStatus === 'waiting') return 'waiting'
-  if (r.aiStatus === 'error' || r.labelsStatus === 'error') return 'error'
-  if (r.aiStatus === 'pending' || r.labelsStatus === 'pending') return 'pending'
+  if (r.aiStatus === 'waiting' || r.notesStatus === 'waiting') return 'waiting'
+  if (r.aiStatus === 'error' || r.notesStatus === 'error') return 'error'
+  if (r.aiStatus === 'pending' || r.notesStatus === 'pending') return 'pending'
   return 'done'
 })
-/** Chat mode: what to tell the AI chat so it writes the summaries and labels. */
+/** Chat mode: what to tell the AI chat so it writes the summaries and notes. */
 const chatRequest = computed(() => props.review.ai.task && `Do the pr-xray task in ${props.review.ai.task}`)
 const requestCopied = ref(false)
 async function copyRequest() {
@@ -43,7 +43,7 @@ const meta = computed(() => {
         <span v-else-if="aiState === 'pending'" class="review-header-ai">Summarizing the change…</span>
         <span v-else-if="aiState === 'off'" class="review-header-ai review-header-ai--off">{{ review.ai.enable }}</span>
         <span v-else-if="aiState === 'waiting' && chatRequest" class="review-header-ai review-header-ai--waiting">
-          Waiting for your AI chat to write the summaries and labels. If it isn't,
+          Waiting for your AI chat to write the summaries and notes. If it isn't,
           <button class="review-header-link" type="button" @click="copyRequest">{{ requestCopied ? 'copied' : 'copy this request' }}</button>
           into it:
           <code class="review-header-request">{{ chatRequest }}</code>

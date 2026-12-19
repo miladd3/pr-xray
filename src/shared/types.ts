@@ -4,11 +4,10 @@ export type FileClass = 'important' | 'boring'
 /** 'generated': `.gitattributes` marks the file `linguist-generated`, so it stays boring and the AI skips it. */
 export type ClassSource = 'rule' | 'default' | 'ai' | 'human' | 'generated'
 export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed'
-export type ChangeKind = 'added' | 'changed' | 'used'
-/** 'chat': no AI CLI. Summaries and labels come from the chat agent that started pr-xray (`pr-xray load`),
+/** 'chat': no AI CLI. Summaries and notes come from the chat agent that started pr-xray (`pr-xray load`),
  *  and Ask/Flow hand the user a prompt to paste into their own AI chat. */
 export type AiBackend = 'claude' | 'codex' | 'chat' | 'none'
-/** 'waiting': chat mode, until the chat agent's summaries and labels are loaded. */
+/** 'waiting': chat mode, until the chat agent's summaries and notes are loaded. */
 export type AiStatus = 'pending' | 'done' | 'error' | 'off' | 'waiting'
 export type Language = 'typescript' | 'javascript' | 'python' | 'rust' | 'text'
 
@@ -21,6 +20,39 @@ export interface ReviewRef {
   headLabel?: string
   /** PR link, when the review came from one. */
   url?: string
+  /** The PR's title and description. Anyone can write these, so prompts treat them as information only. */
+  title?: string
+  body?: string
+}
+
+/** One unbroken run of changed lines in an existing file. */
+export interface Block {
+  /** B1, B2, … per file */
+  id: string
+  /** Added lines in the new file, 1-based and inclusive. Nothing added: `endLine` is `startLine - 1`, and the
+   *  removed lines were just before `startLine`. */
+  startLine: number
+  endLine: number
+}
+
+/** Why a change was made (AI), checked against the code. */
+export interface Note {
+  /** The blocks it explains. Empty for a key behavior of a new file. */
+  blocks: string[]
+  title: string
+  text: string
+  /** A line of the code that shows it, as it is in the code. */
+  evidence?: string
+  /** Where to look in the new file. */
+  line?: number
+  /** A guess: the AI wasn't sure, or the line it quoted isn't in the code. */
+  likely: boolean
+}
+
+export interface FileNotes {
+  notes: Note[]
+  /** Blocks the AI left out because they're obvious, e.g. imports. */
+  skipped: string[]
 }
 
 export interface ChangedFile {
@@ -34,12 +66,16 @@ export interface ChangedFile {
   classSource: ClassSource
   /** Rule class before AI/human changes, so the UI can explain the decision. */
   ruleClass: FileClass
-  /** Marked `linguist-generated` in `.gitattributes`: always boring, left out of the AI's diff and labels. */
+  /** Marked `linguist-generated` in `.gitattributes`: always boring, left out of the AI's diff and notes. */
   generated?: boolean
   aiReason?: string
   summary?: string
   /** Why the change needed this file, in simple words (AI). */
   why?: string
+  /** Notes on an edited file's blocks, or the key behaviors of a new file. Missing: nobody explained it yet. */
+  notes?: FileNotes
+  /** How many change blocks it has (0 for new and deleted files). */
+  blockCount: number
   reviewed: boolean
 }
 
@@ -54,22 +90,13 @@ export interface Review {
   /** 'pending' while the AI overview pass is running; 'off' when no AI CLI is logged in. */
   aiStatus: AiStatus
   aiError?: string
-  labelsStatus: AiStatus
+  notesStatus: AiStatus
+  notesError?: string
   /** Which AI answers. `enable`: why Ask/Flow can't run and how to turn AI on.
-   *  `task`: chat mode, the task file the chat agent fills to add summaries and labels, while they're missing. */
+   *  `task`: chat mode, the task file the chat agent fills to add summaries and notes, while they're missing. */
   ai: { backend: AiBackend; enable?: string; task?: string }
   /** Set for a self-contained HTML export: Ask and Flow are disabled. */
   readOnly?: boolean
-}
-
-export interface SymbolInfo {
-  name: string
-  kind: string
-  file: string
-  /** 1-based, inclusive */
-  startLine: number
-  endLine: number
-  change: ChangeKind
 }
 
 export interface RemovedBlock {
@@ -84,24 +111,8 @@ export interface FileView {
   content: string
   addedLines: number[]
   removed: RemovedBlock[]
-  /** Identifiers in this file that code intel can resolve (hoverable). */
-  knownSymbols: string[]
-}
-
-export interface SymbolLabel {
-  file: string
-  symbol: string
-  word: string
-  sentence: string
-  change: ChangeKind
-  source: 'pass' | 'on_demand'
-}
-
-export interface HoverInfo {
-  symbol: string
-  definedIn?: { file: string; line: number }
-  change: ChangeKind
-  label?: SymbolLabel
+  /** Change blocks of an edited file. */
+  blocks: Block[]
 }
 
 export interface AskMessage {
@@ -110,10 +121,16 @@ export interface AskMessage {
   at: string
 }
 
-export interface AskThread {
-  id: number
+/** What a question is about: a change (`blocks`), a whole file (no `symbol`), or a name (older notes). */
+export interface AskTarget {
   file: string
+  /** The change's title or the name. Empty for a whole file. */
   symbol: string
+  blocks?: string[]
+}
+
+export interface AskThread extends AskTarget {
+  id: number
   messages: AskMessage[]
   updatedAt: string
 }

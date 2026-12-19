@@ -20,8 +20,6 @@ export function defineRoutes(info: ServerInfo) {
   route('POST', '/api/reviews', (_, __, b) => review.openReview(b))
   route('GET', '/api/reviews/:key', (p) => review.getReview(p.key))
   route('GET', '/api/reviews/:key/file', (p, q) => review.fileView(p.key, q.get('path') ?? ''))
-  route('GET', '/api/reviews/:key/hover', (p, q) =>
-    review.hover(p.key, q.get('file') ?? '', q.get('symbol') ?? '', q.get('generate') === '1'))
   route('PATCH', '/api/reviews/:key/files', (p, _, b) => review.setFile(p.key, b.path, b))
   route('POST', '/api/reviews/:key/retry', (p) => review.retryAi(p.key))
   route('GET', '/api/reviews/:key/threads', (p) => review.listThreads(p.key))
@@ -32,6 +30,8 @@ export function defineRoutes(info: ServerInfo) {
   route('POST', '/api/reviews/:key/flow-prompt', (p, _, b) => review.flowPrompt(p.key, b.question))
   route('POST', '/api/reviews/:key/why', (p, _, b) => review.why(p.key, String(b.path ?? ''), b.answer))
   route('POST', '/api/reviews/:key/why-prompt', (p, _, b) => review.whyPrompt(p.key, String(b.path ?? '')))
+  route('POST', '/api/reviews/:key/notes', (p, _, b) => review.explain(p.key, String(b.path ?? ''), b.answer))
+  route('POST', '/api/reviews/:key/notes-prompt', (p, _, b) => review.explainPrompt(p.key, String(b.path ?? '')))
   route('POST', '/api/reviews/:key/chat-answer', (p, _, b) => review.loadChatAnswer(p.key, typeof b.text === 'string' ? { text: b.text, from: String(b.from ?? 'answer') } : undefined))
 }
 

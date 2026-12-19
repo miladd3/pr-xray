@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import ClassBadge from './ClassBadge.vue'
-import { whyQuestion } from '@/lib/why'
 import type { ChangedFile } from '@shared/types'
 
 defineProps<{
@@ -8,14 +7,13 @@ defineProps<{
   /** A saved copy: class and reviewed state are shown but can't be changed. */
   readonly?: boolean
 }>()
-const emit = defineEmits<{ toggleClass: []; toggleReviewed: []; why: [] }>()
+const emit = defineEmits<{ toggleClass: []; toggleReviewed: [] }>()
 </script>
 
 <template>
   <div class="file-header">
     <div class="file-header-row">
       <code class="file-header-path">{{ file.path }}</code>
-      <button class="file-header-why" type="button" @click="emit('why')">{{ whyQuestion(file) }}</button>
       <button
         class="file-header-class"
         type="button"
@@ -30,7 +28,7 @@ const emit = defineEmits<{ toggleClass: []; toggleReviewed: []; why: [] }>()
         Reviewed
       </label>
     </div>
-    <p v-if="file.summary" class="file-header-summary">{{ file.summary }}</p>
+    <p v-if="file.summary && !file.why" class="file-header-summary">{{ file.summary }}</p>
     <p v-if="file.aiReason" class="file-header-reason">⚑ {{ file.aiReason }}</p>
   </div>
 </template>
@@ -46,19 +44,6 @@ const emit = defineEmits<{ toggleClass: []; toggleReviewed: []; why: [] }>()
 }
 .file-header-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .file-header-path { font-family: var(--font-name); font-size: var(--text-md); font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-header-why {
-  padding: 4px 10px;
-  border: 1px solid var(--color-select);
-  border-radius: var(--radius-sm);
-  background: var(--color-select-soft);
-  color: var(--color-text);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  cursor: pointer;
-
-  &:hover { background: var(--color-select); color: var(--color-select-text); }
-}
-@media (hover: none) { .file-header-why { min-height: 36px; } }
 @media (max-width: 760px) { .file-header-path { flex-basis: 100%; } }
 .file-header-class { padding: 0; border: none; background: none; cursor: pointer; }
 .file-header-class:disabled { cursor: default; }

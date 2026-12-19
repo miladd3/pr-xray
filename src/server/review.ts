@@ -1,4 +1,4 @@
-// A review: diff → classify → AI overview + labels → hover / ask / flow / why.
+// A review: diff → classify → AI overview → notes on the important edits → ask / flow / explain.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -6,13 +6,14 @@ import { execFileSync } from 'node:child_process'
 import * as git from './git.ts'
 import * as db from './store.ts'
 import { classify, parseConfig, type ImportanceConfig } from './classify.ts'
-import { extractDefs, languageOf, mentions, SymbolIndex, type Def } from './symbols.ts'
+import { blockId, blocksHash, checkNotes, checkPoints, numberBlocks, parseBlocks, type CodeBlock, type RawNote } from './blocks.ts'
+import { languageOf, mentions, SymbolIndex, type Def } from './symbols.ts'
 import { runAgent, aiBackend, hasCli, AiOffError, ENABLE_AI } from './agent.ts'
 import { handoffDir, worktreesDir } from './paths.ts'
 import * as chat from './chat.ts'
-import type { Overview } from './chat.ts'
+import type { NotesAnswer, Overview } from './chat.ts'
 import type {
-  AskThread, ChatPrompt, ChangeKind, ChangedFile, FileView, Flow, FlowStep, HoverInfo, Review, ReviewRef, SymbolInfo, SymbolLabel,
+  AskTarget, AskThread, ChatPrompt, ChangedFile, FileNotes, FileView, Flow, FlowStep, Review, ReviewRef,
 } from '../shared/types.ts'
 
 interface State {
@@ -21,15 +22,17 @@ interface State {
   baseSha: string
   headSha: string
   commits: Review['commits']
-  files: Omit<ChangedFile, 'class' | 'classSource' | 'reviewed' | 'summary' | 'aiReason'>[]
+  files: Omit<ChangedFile, 'class' | 'classSource' | 'reviewed' | 'summary' | 'aiReason' | 'blockCount'>[]
   cfg: ImportanceConfig
   index: SymbolIndex
-  diff: string
-  /** Changed symbols per file, with change kind. */
-  changed: Map<string, SymbolInfo[]>
+  /** Each file's part of the diff, without generated files. */
+  diffs: Map<string, string>
+  /** The change blocks of each edited (modified or renamed) file. */
+  blocks: Map<string, CodeBlock[]>
   aiStatus: Review['aiStatus']
   aiError?: string
-  labelsStatus: Review['labelsStatus']
+  notesStatus: Review['notesStatus']
+  notesError?: string
   /** Settles when the background AI passes finish (used by the static export). */
   settled: Promise<unknown>
 }
@@ -44,11 +47,18 @@ const MAX_DIFF = 150_000
 const STR = { type: 'string' }
 const object = (properties: Record<string, object>) => ({ type: 'object', required: Object.keys(properties), properties })
 const listOf = (name: string, item: object) => object({ [name]: { type: 'array', items: item } })
+const BOOL = { type: 'boolean' }
+const LIST = { type: 'array', items: STR }
+const EXPLAINED = { title: STR, text: STR, evidence: STR, unsure: BOOL }
 const OVERVIEW_SCHEMA = object({
   overall: STR, boringSummary: STR,
-  files: { type: 'array', items: object({ path: STR, summary: STR, risky: { type: 'boolean' }, reason: STR, why: STR }) },
+  files: { type: 'array', items: object({ path: STR, summary: STR, risky: BOOL, reason: STR, why: STR,
+    points: { type: 'array', items: object(EXPLAINED) } }) },
 })
-const LABEL_SCHEMA = listOf('labels', object({ file: STR, symbol: STR, word: STR, sentence: STR }))
+const NOTES_SCHEMA = object({
+  notes: { type: 'array', items: object({ file: STR, blocks: LIST, ...EXPLAINED }) },
+  skipped: { type: 'array', items: object({ file: STR, blocks: LIST }) },
+})
 const FLOW_SCHEMA = listOf('steps', object({ text: STR, file: STR, symbol: STR }))
 
 export async function openReview(ref: ReviewRef): Promise<Review> {
@@ -64,6 +74,7 @@ export async function openReview(ref: ReviewRef): Promise<Review> {
     if (!p) building.set(key, (p = build(key, full, baseSha, headSha).finally(() => building.delete(key))))
     states.set(key, await p)
   }
+  state(key).ref = full // a PR's title or description may have changed
   if (aiBackend() === 'chat') writeChatTask(state(key))
   return getReview(key)
 }
@@ -82,7 +93,7 @@ export async function ensureOpen(key: string) {
   }
 }
 
-/** Wait for the background AI passes of a review (overview, labels). */
+/** Wait for the background AI passes of a review (overview, notes). */
 export async function settled(key: string) {
   await state(key).settled
 }
@@ -95,16 +106,16 @@ async function build(key: string, ref: ReviewRef, baseSha: string, headSha: stri
     git.fileAt(repo, headSha, 'factory.yaml'),
     git.listTree(repo, headSha),
   ])
-  // Generated files (bundles, build output) stay out of the AI's diff, the labels and the symbol index.
+  // Generated files (bundles, build output) stay out of the AI's diff, the notes and the symbol index.
   const generated = await git.generatedPaths(repo, headSha, [...new Set([...tree, ...names.map((n) => n.path)])])
-  const diff = await git.unifiedDiff(repo, baseSha, headSha, names.filter((n) => generated.has(n.path)).map((n) => n.path))
+  const diffs = splitDiff(await git.unifiedDiff(repo, baseSha, headSha, names.filter((n) => generated.has(n.path)).map((n) => n.path)), names.map((n) => n.path))
   const index = new SymbolIndex()
   const codeFiles = tree.filter((p) => languageOf(p) !== 'text' && !p.includes('node_modules/') && !generated.has(p)).slice(0, 4000)
   for (const [p, c] of await git.readMany(repo, headSha, codeFiles)) index.add(p, c)
 
   const cfg = parseConfig(cfgText)
   const files: State['files'] = []
-  const changed = new Map<string, SymbolInfo[]>()
+  const blocks = new Map<string, CodeBlock[]>()
   for (const n of names) {
     const gen = generated.has(n.path)
     const { addedLines, removed } = await git.lineChanges(repo, baseSha, headSha, n.path, n.oldPath, gen)
@@ -112,35 +123,31 @@ async function build(key: string, ref: ReviewRef, baseSha: string, headSha: stri
     const rule = classify(n.path, cfg)
     files.push({ path: n.path, oldPath: n.oldPath, status: n.status, language: languageOf(n.path),
       additions: addedLines.length, deletions, ruleClass: gen ? 'boring' : rule.class, ...(gen ? { generated: true } : {}) })
-    if (gen) changed.set(n.path, [])
-    else if (n.status !== 'deleted') {
-      const content = index.files.get(n.path) ?? (await git.fileAt(repo, headSha, n.path)) ?? ''
-      const baseContent = n.status === 'added' ? '' : ((await git.fileAt(repo, baseSha, n.oldPath ?? n.path)) ?? '')
-      changed.set(n.path, symbolChanges(n.path, content, baseContent, addedLines, removed).filter((s) => s.change !== 'used'))
-    }
+    if (!gen && (n.status === 'modified' || n.status === 'renamed')) blocks.set(n.path, parseBlocks(diffs.get(n.path) ?? ''))
   }
   // Chat mode: 'waiting' until the chat agent's answer is loaded (see loadChatAnswer).
   const initial = hasCli() ? 'pending' : aiBackend() === 'chat' ? 'waiting' : 'off'
-  const st: State = { key, ref, baseSha, headSha, commits, files, cfg, index, diff, changed,
-    aiStatus: initial, labelsStatus: initial, settled: Promise.resolve() }
-  if (hasCli()) st.settled = Promise.all([runOverview(st), runLabels(st)])
-  if (initial === 'waiting' && labelTodo(st).length === 0) st.labelsStatus = 'done'
+  const st: State = { key, ref, baseSha, headSha, commits, files, cfg, index, diffs, blocks,
+    aiStatus: initial, notesStatus: initial, settled: Promise.resolve() }
+  if (hasCli()) st.settled = runPasses(st)
+  if (initial === 'waiting' && db.cacheGet(notedKey(key))) st.notesStatus = 'done'
   return st
 }
 
-function symbolChanges(file: string, content: string, baseContent: string, added: number[], removed: { beforeLine: number }[]): SymbolInfo[] {
-  const addedSet = new Set(added)
-  const baseNames = new Set(extractDefs(file, baseContent).map((d) => d.name))
-  return extractDefs(file, content).map((d) => {
-    let change: ChangeKind = 'used'
-    if (!baseNames.has(d.name)) change = 'added'
-    else {
-      for (let l = d.startLine; l <= d.endLine; l++) if (addedSet.has(l)) change = 'changed'
-      if (removed.some((b) => b.beforeLine > d.startLine && b.beforeLine <= d.endLine)) change = 'changed'
-    }
-    return { name: d.name, kind: d.kind, file, startLine: d.startLine, endLine: d.endLine, change }
-  })
+/** The diff of each file in `paths`. */
+function splitDiff(diff: string, paths: string[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const part of diff.split(/^(?=diff --git )/m)) {
+    const head = part.slice(0, part.indexOf('\n'))
+    // The longest match: "b/x.ts" also ends "diff --git a/lib b/x.ts b/lib b/x.ts".
+    const path = paths.filter((p) => head.endsWith(` b/${p}`) || head.endsWith(` "b/${p}"`)).sort((a, b) => b.length - a.length)[0]
+    if (path) out.set(path, part.trimEnd())
+  }
+  return out
 }
+
+/** The whole diff, as the AI gets it. */
+const fullDiff = (st: State) => [...st.diffs.values()].join('\n')
 
 function state(key: string): State {
   const st = states.get(key)
@@ -148,8 +155,8 @@ function state(key: string): State {
   return st
 }
 
-export function getReview(key: string): Review {
-  const st = state(key)
+/** `st`: for the passes, which start before the review is registered. */
+export function getReview(key: string, st = state(key)): Review {
   const ov = db.cacheGet<Overview>(`overview:${key}`)
   const fs = db.fileStates(key)
   const files: ChangedFile[] = st.files.map((f) => {
@@ -166,22 +173,32 @@ export function getReview(key: string): Review {
       source = 'human'
     }
     return { ...f, class: cls, classSource: source, aiReason: ai?.risky && !f.generated ? ai.reason : undefined,
-      summary: ai?.summary, why: ai?.why || db.cacheGet<string>(whyKey(key, f.path)), reviewed: s?.reviewed ?? false }
+      summary: ai?.summary, why: ai?.why || db.cacheGet<string>(whyKey(key, f.path)),
+      notes: fileNotes(st, f.path), blockCount: st.blocks.get(f.path)?.length ?? 0, reviewed: s?.reviewed ?? false }
   })
   return {
     key, ref: st.ref, baseSha: st.baseSha, headSha: st.headSha, commits: st.commits, files,
     overview: ov ? { overall: ov.overall, boringSummary: ov.boringSummary } : undefined,
-    aiStatus: ov ? 'done' : st.aiStatus, aiError: st.aiError, labelsStatus: st.labelsStatus,
+    aiStatus: ov ? 'done' : st.aiStatus, aiError: st.aiError, notesStatus: st.notesStatus, notesError: st.notesError,
     ai: {
       backend: aiBackend(),
       enable: aiBackend() === 'none' ? ENABLE_AI : undefined,
-      task: aiBackend() === 'chat' && (!ov || st.labelsStatus !== 'done') ? chatFiles(key).task : undefined,
+      task: aiBackend() === 'chat' && (!ov || st.notesStatus !== 'done') ? chatFiles(key).task : undefined,
     },
   }
 }
 
+/** What the change is for, as its author says: commit messages and the PR's text. */
 function intent(st: State): string {
-  return st.commits.map((c) => `- ${c.subject}${c.body ? `\n  ${c.body.replace(/\n/g, '\n  ')}` : ''}`).join('\n') || '(no commit messages)'
+  const commits = st.commits.map((c) => `- ${c.subject}${c.body ? `\n  ${c.body.replace(/\n/g, '\n  ')}` : ''}`).join('\n') || '(no commit messages)'
+  const { title, body } = st.ref
+  return `Commit messages:\n${commits}${title ? `\n\nPR title: ${title}` : ''}${body ? `\n\nPR description:\n${body.replace(/^/gm, '> ')}` : ''}`
+}
+
+/** The background AI passes. Notes come second: the overview decides which files are important. */
+async function runPasses(st: State) {
+  await runOverview(st)
+  await runNotes(st)
 }
 
 async function runOverview(st: State) {
@@ -191,22 +208,10 @@ async function runOverview(st: State) {
       priority: 'background',
       tier: 'fast',
       cwd: st.ref.repo,
-      prompt: `You are helping a human review a code change. Be short and concrete, plain words.
-
-Intent (commit messages):
-${intent(st)}
-
-Changed files and the class given by the repo's rules:
-${chat.fileList(st.files)}
-
-Diff:
-${st.diff.slice(0, MAX_DIFF)}
-
-Return:
-${chat.OVERVIEW_RULES}`,
+      prompt: chat.overviewPrompt({ intent: intent(st), files: st.files, diff: fullDiff(st).slice(0, MAX_DIFF) }),
       schema: OVERVIEW_SCHEMA,
     })
-    db.cacheSet(`overview:${st.key}`, data)
+    saveOverview(st, data)
     st.aiStatus = 'done'
   } catch (e) {
     st.aiStatus = 'error'
@@ -215,23 +220,80 @@ ${chat.OVERVIEW_RULES}`,
   }
 }
 
-/** Cache key of a symbol's label: changes when its code does. */
-const labelKey = (st: State, d: Def) => `label:${d.file}:${d.name}:${hash(st.index.body(d))}`
+/** Set once a review's notes pass ran, so what the AI left out isn't asked again on every start. */
+const notedKey = (key: string) => `noted:${key}`
 
-/** Most symbols one labels pass (or one chat task) covers. */
-const LABEL_CAP = 80
+/** Cache key of a file's notes: changes when its edits do, so a new commit only re-explains files it touched. */
+function notesKey(st: State, path: string): string {
+  const blocks = st.blocks.get(path)
+  return blocks ? `notes:${path}:${blocksHash(blocks)}` : `points:${path}:${hash(st.diffs.get(path) ?? '')}`
+}
 
-/** Every added or changed symbol of the review. */
-const allChanged = (st: State) => [...st.changed.values()].flat()
+interface SavedNotes { notes: RawNote[]; skipped: string[] }
 
-/** Changed symbols that have no label yet. */
-const labelTodo = (st: State) => allChanged(st).filter((s) => !db.cacheGet(labelKey(st, s)))
+/** A file's notes (or, for a new file, its key behaviors), checked against the code. */
+function fileNotes(st: State, path: string): FileNotes | undefined {
+  const saved = db.cacheGet<SavedNotes>(notesKey(st, path))
+  if (!saved) return undefined
+  const blocks = st.blocks.get(path)
+  if (blocks) {
+    const notes = checkNotes(saved.notes, blocks)
+    return { notes, skipped: saved.skipped.filter((id) => !notes.some((n) => n.blocks.includes(id))) }
+  }
+  return { notes: checkPoints(saved.notes, parseBlocks(st.diffs.get(path) ?? '').flatMap((b) => b.added).join('\n')), skipped: [] }
+}
 
-/** The start of a symbol's code (at most 61 lines), to label it from. */
-const symbolCode = (st: State, s: SymbolInfo) => st.index.body({ ...s, endLine: Math.min(s.endLine, s.startLine + 60) })
+/** Keep the notes on `paths`. A file the AI said nothing about stays unexplained, so the page can offer to ask again. */
+function saveNotes(st: State, answer: NotesAnswer, paths: string[]): number {
+  let count = 0
+  for (const path of paths) {
+    const notes = answer.notes.filter((n) => n.file === path).map(({ file: _f, ...n }) => n)
+    const skipped = answer.skipped.filter((s) => s.file === path).flatMap((s) => s.blocks.map(blockId))
+    if (!notes.length && !skipped.length) continue
+    db.cacheSet(notesKey(st, path), { notes, skipped } satisfies SavedNotes)
+    count += notes.length
+  }
+  return count
+}
 
-function saveLabel(st: State, s: SymbolInfo, l: { file: string; symbol: string; word: string; sentence: string }) {
-  db.cacheSet(labelKey(st, s), { ...l, change: s.change, source: 'pass' } satisfies SymbolLabel)
+function saveOverview(st: State, ov: Overview) {
+  db.cacheSet(`overview:${st.key}`, ov)
+  for (const f of ov.files) {
+    if (f.points?.length && st.files.some((x) => x.path === f.path && x.status === 'added' && !x.generated))
+      db.cacheSet(notesKey(st, f.path), { notes: f.points, skipped: [] } satisfies SavedNotes)
+  }
+}
+
+/** One AI call that explains the edits in the important files. */
+async function runNotes(st: State) {
+  if (db.cacheGet(notedKey(st.key))) return void (st.notesStatus = 'done')
+  if (st.aiStatus === 'error') {
+    st.notesStatus = 'error'
+    st.notesError = st.aiError
+    return
+  }
+  let room = MAX_DIFF
+  const diffs = getReview(st.key, st).files
+    .filter((f) => f.class === 'important' && f.blockCount > 0 && !f.notes)
+    .sort((a, b) => Number(!!b.aiReason) - Number(!!a.aiReason))
+    .map((f) => ({ path: f.path, diff: numberBlocks(st.diffs.get(f.path) ?? '') }))
+    .filter((d) => d.diff.length <= room && (room -= d.diff.length, true))
+  try {
+    if (diffs.length) {
+      const { data } = await runAgent<NotesAnswer>({
+        priority: 'background', tier: 'fast', cwd: st.ref.repo, schema: NOTES_SCHEMA,
+        prompt: chat.notesPrompt({ intent: intent(st), diffs }),
+      })
+      saveNotes(st, data, diffs.map((d) => d.path))
+    }
+    db.cacheSet(notedKey(st.key), true)
+    st.notesStatus = 'done'
+    st.notesError = undefined
+  } catch (e) {
+    st.notesStatus = 'error'
+    st.notesError = (e as Error).message
+    console.error('[notes]', e)
+  }
 }
 
 function chatFiles(key: string) {
@@ -244,25 +306,21 @@ function loadCommand(key: string) {
   return `node ${JSON.stringify(process.argv[1] ?? 'pr-xray.mjs')} load ${key}`
 }
 
-/** Chat mode: write the task for the chat agent (summaries, importance, labels), unless it's all done. */
+/** Chat mode: write the task for the chat agent (summaries, importance, notes), unless it's all done. */
 function writeChatTask(st: State) {
-  const todo = labelTodo(st)
-  if (db.cacheGet(`overview:${st.key}`) && todo.length === 0) return
+  if (db.cacheGet(`overview:${st.key}`) && st.notesStatus === 'done') return
   const f = chatFiles(st.key)
-  const symbols = todo.slice(0, LABEL_CAP).map((s) => ({
-    file: s.file, name: s.name, kind: s.kind, change: s.change, startLine: s.startLine, endLine: s.endLine,
-    code: symbolCode(st, s),
-  }))
+  const diff = [...st.diffs].map(([path, d]) => (st.blocks.has(path) ? numberBlocks(d) : d)).join('\n')
   mkdirSync(f.dir, { recursive: true })
   writeFileSync(f.task, chat.taskMarkdown({
     title: `${st.ref.headLabel ?? st.ref.head} against ${st.ref.baseLabel ?? st.ref.base} in ${st.ref.repo}`,
-    answerFile: f.answer, rerun: loadCommand(st.key), intent: intent(st), files: st.files, symbols,
-    moreSymbols: Math.max(0, todo.length - LABEL_CAP), diff: st.diff.slice(0, MAX_DIFF), diffCut: st.diff.length > MAX_DIFF,
+    answerFile: f.answer, rerun: loadCommand(st.key), intent: intent(st), files: st.files,
+    diff: diff.slice(0, MAX_DIFF), diffCut: diff.length > MAX_DIFF,
   }))
 }
 
 /** Chat mode: load the chat agent's answer file into the review. Throws (status 400) with what to fix. */
-export function loadChatAnswer(key: string, given?: { text: string; from: string }): { files: number; labels: number; important: number } {
+export function loadChatAnswer(key: string, given?: { text: string; from: string }): { files: number; notes: number; important: number } {
   if (!states.has(key)) throw httpError(404, `no review with key ${key}. Start the review first, then load the answer.`)
   const st = state(key)
   const f = chatFiles(key)
@@ -274,47 +332,20 @@ export function loadChatAnswer(key: string, given?: { text: string; from: string
     throw httpError(400, `no answer file yet. Write it to ${f.answer} as ${f.task} says.`)
   }
   const from = given?.from ?? f.answer
-  const symbols = labelTodo(st).slice(0, LABEL_CAP)
+  const edited = [...st.blocks].filter(([, b]) => b.length > 0).map(([path]) => ({ path, important: getReview(key).files.find((x) => x.path === path)?.class === 'important' }))
   let answer: ReturnType<typeof chat.validateAnswer>
   try {
-    answer = chat.validateAnswer(text, { files: st.files.map((x) => x.path), symbols })
+    answer = chat.validateAnswer(text, { files: st.files.map((x) => x.path), edited })
   } catch (e) {
     throw httpError(400, `${from}: ${(e as Error).message}. Fix the file and run the command again.`)
   }
-  db.cacheSet(`overview:${key}`, answer.overview)
-  let labels = 0
-  for (const l of answer.labels) {
-    const s = allChanged(st).find((t) => t.file === l.file && t.name === l.symbol)
-    if (!s) continue
-    saveLabel(st, s, l)
-    labels++
-  }
+  saveOverview(st, answer.overview)
+  const saved = saveNotes(st, answer, edited.map((e) => e.path))
+  db.cacheSet(notedKey(key), true)
   st.aiStatus = 'done'
-  st.labelsStatus = 'done'
-  const r = getReview(key)
-  return { files: answer.overview.files.length, labels, important: r.files.filter((x) => x.class === 'important').length }
-}
-
-/** Separate pass over the diff that labels every added/changed symbol. */
-async function runLabels(st: State) {
-  const todo = labelTodo(st)
-  if (todo.length === 0) return void (st.labelsStatus = 'done')
-  try {
-    const code = todo.slice(0, LABEL_CAP).map((s) =>
-      `### ${s.file} :: ${s.name} (${s.kind}, ${s.change})\n${symbolCode(st, s)}`).join('\n\n')
-    const { data } = await runAgent<{ labels: { file: string; symbol: string; word: string; sentence: string }[] }>({
-      priority: 'background', tier: 'fast', cwd: st.ref.repo, schema: LABEL_SCHEMA,
-      prompt: `Label symbols touched by a code change so a reviewer can skim it.\n\nIntent:\n${intent(st)}\n\n${chat.LABEL_RULES}\n\nSymbols:\n\n${code}`,
-    })
-    for (const l of data.labels) {
-      const s = todo.find((t) => t.file === l.file && t.name === l.symbol)
-      if (s) saveLabel(st, s, l)
-    }
-    st.labelsStatus = 'done'
-  } catch (e) {
-    st.labelsStatus = 'error'
-    console.error('[labels]', e)
-  }
+  st.notesStatus = 'done'
+  const points = answer.overview.files.reduce((n, f) => n + (f.points?.length ?? 0), 0)
+  return { files: answer.overview.files.length, notes: saved + points, important: getReview(key).files.filter((x) => x.class === 'important').length }
 }
 
 export async function fileView(key: string, path: string): Promise<FileView> {
@@ -324,40 +355,14 @@ export async function fileView(key: string, path: string): Promise<FileView> {
   if (!f) throw httpError(404, `file not found at head: ${path}`)
   if (f.status === 'deleted') {
     const old = (await git.fileAt(st.ref.repo, st.baseSha, path)) ?? ''
-    return { path, language: f.language, content: '', addedLines: [], removed: [{ beforeLine: 1, lines: old.split('\n') }], knownSymbols: [] }
+    return { path, language: f.language, content: '', addedLines: [], removed: [{ beforeLine: 1, lines: old.split('\n') }], blocks: [] }
   }
   const content = st.index.files.get(path) ?? (await git.fileAt(st.ref.repo, st.headSha, path)) ?? ''
   const { addedLines, removed } = f.status === 'unchanged'
     ? { addedLines: [], removed: [] }
     : await git.lineChanges(st.ref.repo, st.baseSha, st.headSha, path, 'oldPath' in f ? f.oldPath : undefined, 'generated' in f && !!f.generated)
-  const words = new Set(content.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])
-  const knownSymbols = [...words].filter((w) => st.index.byName.has(w))
-  return { path, language: f.language, content, addedLines, removed, knownSymbols }
-}
-
-function changeOf(st: State, d: Def): ChangeKind {
-  return st.changed.get(d.file)?.find((s) => s.name === d.name)?.change ?? 'used'
-}
-
-export async function hover(key: string, file: string, name: string, generate: boolean): Promise<HoverInfo | null> {
-  const st = state(key)
-  const d = st.index.find(name, file)
-  if (!d) return null
-  const change = changeOf(st, d)
-  const lk = labelKey(st, d)
-  let label = db.cacheGet<SymbolLabel>(lk)
-  if (!label && generate && hasCli()) {
-    const { data } = await runAgent<{ labels: { word: string; sentence: string }[] }>({
-      priority: 'interactive', tier: 'fast', cwd: st.ref.repo, schema: LABEL_SCHEMA,
-      prompt: `${chat.LABEL_RULES}\n\nLabel this one symbol (${d.kind} ${d.name} in ${d.file}):\n\n${st.index.body(d).slice(0, 8000)}`,
-    })
-    const l = data.labels[0]
-    if (l) {
-      label = { file: d.file, symbol: d.name, word: l.word, sentence: l.sentence, change, source: 'on_demand' }
-      db.cacheSet(lk, label)
-    }
-  }
-  return { symbol: name, definedIn: { file: d.file, line: d.startLine }, change, label: label ? { ...label, change } : undefined }
+  const blocks = (st.blocks.get(path) ?? []).map(({ id, startLine, endLine }) => ({ id, startLine, endLine }))
+  return { path, language: f.language, content, addedLines, removed, blocks }
 }
 
 /** Worktrees this process created: removed again on exit. */
@@ -408,69 +413,90 @@ function checkoutFor(st: State): string | undefined {
   try { return worktree(st) } catch { return undefined }
 }
 
-function fileDiff(st: State, path: string): string {
-  const parts = st.diff.split(/^(?=diff --git )/m)
-  return parts.find((p) => p.startsWith(`diff --git a/`) && p.includes(` b/${path}\n`)) ?? ''
-}
+const fileDiff = (st: State, path: string): string => st.diffs.get(path) ?? ''
 
 export function listThreads(key: string): AskThread[] {
   state(key)
   return db.threads(key)
 }
 
-function askContext(st: State, file: string, symbol: string): string {
-  const d = st.index.find(symbol, file)
-  const body = d ? st.index.body(d) : '(symbol not found by code intel)'
-  const callers = d ? st.index.callers(d.name).map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join('\n') : ''
-  const callees = d ? st.index.callees(d).map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join('\n') : ''
-  return `Intent of the change (commit messages):
-${intent(st)}
+const bullets = (defs: Def[]) => defs.map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join('\n') || '(none found)'
 
-Code of ${symbol}${d ? ` (${d.file}:${d.startLine}-${d.endLine})` : ''}:
+/** A function (or other definition) with who calls it and what it calls. */
+function codeOf(st: State, d: Def): string {
+  return `Code of ${d.name} (${d.file}:${d.startLine}-${d.endLine}):
 \`\`\`
-${body.slice(0, 12000)}
+${st.index.body(d).slice(0, 12000)}
 \`\`\`
 
 Callers:
-${callers || '(none found)'}
+${bullets(st.index.callers(d.name))}
 
 Callees:
-${callees || '(none found)'}
-
-Diff of this file:
-${fileDiff(st, file).slice(0, 20000) || '(file unchanged)'}`
+${bullets(st.index.callees(d))}`
 }
 
-/** Chat mode: the prompt to paste into the user's own AI chat for a question about a symbol. */
-export function askPrompt(key: string, input: { threadId?: number; file: string; symbol: string; question: string }): ChatPrompt {
+/** What a question is about, in words, and the code and explanations that go with it. */
+function askAbout(st: State, t: AskTarget): { subject: string; context: string } {
+  const parts = [`Intent of the change:\n${intent(st)}`]
+  let subject = `the file ${t.file}`
+  const blocks = (st.blocks.get(t.file) ?? []).filter((b) => t.blocks?.includes(b.id))
+  if (blocks.length) {
+    const at = blocks.map((b) => (b.endLine < b.startLine ? `before line ${b.startLine}` : `lines ${b.startLine}-${b.endLine}`)).join(', ')
+    const note = fileNotes(st, t.file)?.notes.find((n) => n.blocks.some((id) => t.blocks!.includes(id)))
+    subject = `one change in ${t.file} (${at})${note ? `: "${note.title}"` : ''}`
+    parts.push(`The change:\n${blocks.map((b) => [...b.removed.map((l) => `-${l}`), ...b.added.map((l) => `+${l}`)].join('\n')).join('\n…\n').slice(0, 12000)}`)
+    if (note) parts.push(`What the reviewer was told about it: ${note.text}`)
+    // The smallest function around each block.
+    const defs = [...st.index.byName.values()].flat().filter((d) => d.file === t.file)
+    const around = blocks.map((b) => defs.filter((d) => d.startLine <= b.startLine && d.endLine >= b.startLine)
+      .sort((x, y) => (x.endLine - x.startLine) - (y.endLine - y.startLine))[0])
+    for (const d of [...new Set(around)].filter(Boolean).slice(0, 3)) parts.push(codeOf(st, d))
+  } else if (t.symbol) {
+    const d = st.index.find(t.symbol, t.file)
+    subject = `\`${t.symbol}\` in ${t.file}`
+    if (d) parts.push(codeOf(st, d))
+  } else {
+    const why = getReview(st.key).files.find((f) => f.path === t.file)?.why
+    if (why) parts.push(`What the reviewer was told about it: ${why}`)
+  }
+  const diff = fileDiff(st, t.file).slice(0, 20000)
+  parts.push(diff ? `Diff of this file:\n${diff}` : `This file isn't in the diff. Its code:\n${(st.index.files.get(t.file) ?? '(not text)').slice(0, 20000)}`)
+  return { subject, context: parts.join('\n\n') }
+}
+
+interface Question extends AskTarget { threadId?: number; question: string }
+
+/** Chat mode: the prompt to paste into the user's own AI chat for a question. */
+export function askPrompt(key: string, input: Question): ChatPrompt {
   const st = state(key)
   requireChat()
   const t = input.threadId ? db.thread(input.threadId) : undefined
   return { prompt: chat.askPrompt({
-    symbol: input.symbol, file: input.file, context: askContext(st, input.file, input.symbol), question: input.question,
+    ...askAbout(st, input), question: input.question,
     forChat: { sha: st.headSha, checkout: checkoutFor(st), earlier: t?.messages ?? [] },
   }) }
 }
 
-export async function ask(key: string, input: { threadId?: number; file: string; symbol: string; question: string; answer?: string }): Promise<AskThread> {
+export async function ask(key: string, input: Question & { answer?: string }): Promise<AskThread> {
   const st = state(key)
   // Chat mode: the user pasted the answer their own AI chat gave; keep the pair as a note.
   if (typeof input.answer === 'string') {
     const answer = pastedAnswer(input.answer)
-    const id = input.threadId ?? db.createThread(key, input.file, input.symbol)
+    const id = input.threadId ?? db.createThread(key, input)
     const at = new Date().toISOString()
     db.saveThread(id, [...db.thread(id)!.messages, { role: 'user', text: input.question, at }, { role: 'assistant', text: answer, at }])
     return db.publicThreadById(id)
   }
   requireAi()
-  const id = input.threadId ?? db.createThread(key, input.file, input.symbol)
+  const id = input.threadId ?? db.createThread(key, input)
   const t = db.thread(id)!
   const messages = [...t.messages, { role: 'user' as const, text: input.question, at: new Date().toISOString() }]
   db.saveThread(id, messages)
 
   // A follow-up resumes the session, which already has the context.
   const prompt = t.sessionId ? input.question
-    : chat.askPrompt({ symbol: input.symbol, file: input.file, context: askContext(st, input.file, input.symbol), question: input.question })
+    : chat.askPrompt({ ...askAbout(st, input), question: input.question })
   try {
     const r = await runAgent({
       priority: 'interactive', tier: 'smart', cwd: worktree(st), readFiles: true, persist: true,
@@ -520,6 +546,41 @@ export function whyPrompt(key: string, path: string): ChatPrompt {
   const st = state(key)
   requireChat()
   return { prompt: chat.whyPrompt({ ...whyInput(st, path), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) }
+}
+
+function notesInput(st: State, path: string) {
+  const f = st.files.find((x) => x.path === path)
+  const isNew = f?.status === 'added'
+  if (!f || f.generated || !(isNew || st.blocks.get(path)?.length)) throw httpError(404, `nothing to explain in ${path}`)
+  const diff = fileDiff(st, path)
+  return { intent: intent(st), isNew, diffs: [{ path, diff: (isNew ? diff : numberBlocks(diff)).slice(0, MAX_DIFF) }] }
+}
+
+/** Explain one file's edits (or a new file's key behaviors) on request: asked now (AI CLI), or saved from the
+ *  answer the user pasted (chat mode). */
+export async function explain(key: string, path: string, answer?: string): Promise<{ notes: FileNotes }> {
+  const st = state(key)
+  const input = notesInput(st, path)
+  let found: NotesAnswer
+  if (typeof answer === 'string') found = chat.parseNotesAnswer(pastedAnswer(answer))
+  else {
+    requireAi()
+    found = (await runAgent<NotesAnswer>({
+      priority: 'interactive', tier: 'fast', cwd: st.ref.repo, schema: NOTES_SCHEMA, prompt: chat.notesPrompt(input),
+    })).data
+  }
+  // Only one file was asked about, so a path the AI misspelled can't mean another one.
+  for (const x of [...found.notes, ...found.skipped]) x.file = path
+  if (!saveNotes(st, found, [path]) && !input.isNew && !found.skipped.length) throw new Error('the AI returned no explanation. Try again.')
+  if (input.isNew && !found.notes.length) db.cacheSet(notesKey(st, path), { notes: [], skipped: [] } satisfies SavedNotes)
+  return { notes: fileNotes(st, path)! }
+}
+
+/** Chat mode: the prompt to paste into the user's own AI chat to explain a file's edits. */
+export function explainPrompt(key: string, path: string): ChatPrompt {
+  const st = state(key)
+  requireChat()
+  return { prompt: chat.notesPrompt({ ...notesInput(st, path), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) }
 }
 
 const flowInput = (st: State, question: string) => ({ question, intent: intent(st), changedFiles: st.files.map((f) => f.path) })
@@ -582,7 +643,12 @@ export function setFile(key: string, path: string, patch: { override?: 'importan
 
 export function retryAi(key: string) {
   const st = state(key)
-  if (st.aiStatus === 'error') { st.aiStatus = 'pending'; st.settled = Promise.all([st.settled, runOverview(st)]) }
-  if (st.labelsStatus === 'error') { st.labelsStatus = 'pending'; st.settled = Promise.all([st.settled, runLabels(st)]) }
+  if (st.aiStatus === 'error') {
+    st.aiStatus = st.notesStatus = 'pending'
+    st.settled = runPasses(st)
+  } else if (st.notesStatus === 'error') {
+    st.notesStatus = 'pending'
+    st.settled = runNotes(st)
+  }
   return getReview(key)
 }
