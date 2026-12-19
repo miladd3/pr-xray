@@ -37,7 +37,7 @@ pr-xray opens a local review page for a set of changes. The user reads the page 
 
 3. The page is ready when the output has a line starting with `http://127.0.0.1:`. Give the user that exact URL and tell them:
    - It runs only on their machine. pr-xray uploads nothing itself. AI help comes from their own logged-in `claude` or `codex` CLI, or, without one, from their AI chat (you).
-   - Each file says above its code why it was created or changed. They can point at a marked change to see why it was made, ask about a change or a whole file, and use the Flow tab to trace what runs.
+   - Each file says above its code why it was created or changed. They can point at a marked change to see why it was made, and ask about a change or a whole file.
    - To stop it later, they run the command printed after `Stop it with:`. It also stops by itself after 2 idle hours. To free disk space and old reviews, they run the same command with `clean` instead of `stop`.
 
    If the output also has a line starting with `pr-xray: chat task:`, you aren't done yet: do step 4.
@@ -56,7 +56,7 @@ pr-xray opens a local review page for a set of changes. The user reads the page 
 
    Don't skip this step and don't make up content you didn't check: the user decides what to review in detail based on it.
 
-   In chat mode, Ask and Flow in the page give the user a prompt to paste into their AI chat, which is often you. When a pasted message starts with "I'm reviewing a code change" or "Trace the runtime flow", answer exactly in the format it asks for: short and concrete for questions, only the JSON block for flows. Don't edit any file to answer it.
+   In chat mode, Ask and Explain in the page give the user a prompt to paste into their AI chat, which is often you. When a pasted message starts with "I'm reviewing a code change", answer exactly in the format it asks for, short and concrete. Don't edit any file to answer it.
 
 ## factory.yaml: leave it out unless you're sure
 

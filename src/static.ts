@@ -1,5 +1,5 @@
 // `--static out.html`: one self-contained file with the review, summaries and notes baked in.
-// The UI reads the baked responses instead of calling the server; Ask, Flow and review marks are disabled.
+// The UI reads the baked responses instead of calling the server; Ask and review marks are disabled.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as review from './server/review.ts'
@@ -35,7 +35,6 @@ export async function writeStatic(ref: ReviewRef, dist: string, out: string, pro
   const responses: Record<string, unknown> = {}
   responses[`/reviews/${k}`] = { ...r, readOnly: true }
   responses[`/reviews/${k}/threads`] = review.listThreads(k)
-  responses[`/reviews/${k}/flows`] = review.listFlows(k)
   for (const f of r.files) {
     responses[`/reviews/${k}/file?${new URLSearchParams({ path: f.path })}`] = await review.fileView(k, f.path)
   }

@@ -50,7 +50,7 @@ Options:
 
 AI: uses \`claude\` if logged in, else \`codex\` if logged in, else your own AI chat (chat mode, e.g. GitHub
 Copilot in VS Code): pr-xray prints a task file for the chat agent to fill with summaries and notes, and the
-page's Ask and Flow give you prompts to paste into your chat. PR_XRAY_AI=claude|codex|chat|none forces one.
+page's Ask and Explain give you prompts to paste into your chat. PR_XRAY_AI=claude|codex|chat|none forces one.
 Data and worktrees live in ${cacheDir}. The server listens on ${HOST} only.`
 
 const say = (msg: string) => console.log(`${NAME}: ${msg}`)
@@ -215,7 +215,7 @@ async function serve(ref: ReviewRef, opts: { port?: number; detached: boolean })
 function aiLine(r: Review) {
   const b = r.ai.backend
   if (b === 'none') return 'AI: off (PR_XRAY_AI=none). The diff and code view work.'
-  if (b === 'chat') return 'AI: your AI chat (no logged-in claude or codex CLI found). Ask and Flow in the page give you prompts to paste into it.'
+  if (b === 'chat') return 'AI: your AI chat (no logged-in claude or codex CLI found). Ask and Explain in the page give you prompts to paste into it.'
   return `AI: ${b} (your own logged-in CLI)`
 }
 
@@ -348,7 +348,7 @@ async function main() {
     try {
       const { bytes, review: r } = await writeStatic(ref, DIST, out, say)
       if (r.aiStatus === 'error') say(`AI summary failed: ${r.aiError}`)
-      say(`wrote ${out} (${Math.round(bytes / 1024)} KB). Open it in any browser; Ask and Flow are disabled in it.`)
+      say(`wrote ${out} (${Math.round(bytes / 1024)} KB). Open it in any browser; Ask is disabled in it.`)
     } finally {
       tidy()
     }

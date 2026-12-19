@@ -1,4 +1,4 @@
-// A review: diff → classify → AI overview → notes on the important edits → ask / flow / explain.
+// A review: diff → classify → AI overview → notes on the important edits → ask / explain.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -7,13 +7,13 @@ import * as git from './git.ts'
 import * as db from './store.ts'
 import { classify, parseConfig, type ImportanceConfig } from './classify.ts'
 import { blockId, blocksHash, checkNotes, checkPoints, numberBlocks, parseBlocks, type CodeBlock, type RawNote } from './blocks.ts'
-import { languageOf, mentions, SymbolIndex, type Def } from './symbols.ts'
+import { languageOf, SymbolIndex, type Def } from './symbols.ts'
 import { runAgent, aiBackend, hasCli, AiOffError, ENABLE_AI } from './agent.ts'
 import { handoffDir, worktreesDir } from './paths.ts'
 import * as chat from './chat.ts'
 import type { NotesAnswer, Overview } from './chat.ts'
 import type {
-  AskTarget, AskThread, ChatPrompt, ChangedFile, FileNotes, FileView, Flow, FlowStep, Review, ReviewRef,
+  AskTarget, AskThread, ChatPrompt, ChangedFile, FileNotes, FileView, Review, ReviewRef,
 } from '../shared/types.ts'
 
 interface State {
@@ -59,7 +59,6 @@ const NOTES_SCHEMA = object({
   notes: { type: 'array', items: object({ file: STR, blocks: LIST, ...EXPLAINED }) },
   skipped: { type: 'array', items: object({ file: STR, blocks: LIST }) },
 })
-const FLOW_SCHEMA = listOf('steps', object({ text: STR, file: STR, symbol: STR }))
 
 export async function openReview(ref: ReviewRef): Promise<Review> {
   const repo = resolve(ref.repo)
@@ -581,58 +580,6 @@ export function explainPrompt(key: string, path: string): ChatPrompt {
   const st = state(key)
   requireChat()
   return { prompt: chat.notesPrompt({ ...notesInput(st, path), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) }
-}
-
-const flowInput = (st: State, question: string) => ({ question, intent: intent(st), changedFiles: st.files.map((f) => f.path) })
-
-export function listFlows(key: string): Flow[] {
-  state(key)
-  return db.flows(key)
-}
-
-/** Chat mode: the prompt to paste into the user's own AI chat to trace a flow. */
-export function flowPrompt(key: string, question: string): ChatPrompt {
-  const st = state(key)
-  requireChat()
-  return { prompt: chat.flowPrompt({ ...flowInput(st, question), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) }
-}
-
-export async function flow(key: string, question: string, answer?: string): Promise<Flow> {
-  const st = state(key)
-  if (typeof answer === 'string') {
-    requireChat()
-    return checkFlow(st, question, chat.parseFlowAnswer(answer))
-  }
-  requireAi()
-  const { data } = await runAgent<{ steps: { text: string; file: string; symbol: string }[] }>({
-    priority: 'interactive', tier: 'smart', cwd: worktree(st), readFiles: true,
-    systemPrompt: 'You trace runtime flow through code for a reviewer. Read the code to be sure. Never edit files.',
-    schema: FLOW_SCHEMA,
-    prompt: chat.flowPrompt(flowInput(st, question)),
-  })
-  return checkFlow(st, question, data.steps)
-}
-
-/** Check each step against the code: the symbol exists in that file, and an earlier step calls it. */
-function checkFlow(st: State, question: string, answer: { text: string; file: string; symbol: string }[]): Flow {
-  const steps: FlowStep[] = []
-  const path: Def[] = [] // earlier steps that exist in the code: what a later step may be called by
-  for (const [i, s] of answer.entries()) {
-    const name = s.symbol.replace(/\(.*$/, '').split(/\.|::/).pop()!.trim()
-    const file = s.file.replace(/^\.?\//, '')
-    const here = st.index.byName.get(name)?.find((d) => d.file === file)
-    const elsewhere = here ? undefined : st.index.find(name)
-    const exists = !!here
-    // Reachable: first step, a return to an earlier step, or called by an earlier step.
-    const reachable = i === 0 || (!!here && path.some((d) => d === here || mentions(st.index.body(d), name)))
-    let note: string | undefined
-    if (!exists) note = elsewhere ? `\`${name}\` is defined in ${elsewhere.file}, not ${file}` : `\`${name}\` not found in ${file}`
-    else if (!reachable) note = `no earlier step calls \`${name}\``
-    steps.push({ n: i + 1, text: s.text, file, symbol: name, exists, reachable, verified: exists && reachable, line: here?.startLine, note })
-    // One unreachable step shouldn't make every later step look unreachable: it still exists, so it can call later ones.
-    if (here) path.push(here)
-  }
-  return db.saveFlow(st.key, question, steps)
 }
 
 export function setFile(key: string, path: string, patch: { override?: 'important' | 'boring' | null; reviewed?: boolean }) {

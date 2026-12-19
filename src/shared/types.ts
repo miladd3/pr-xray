@@ -5,7 +5,7 @@ export type FileClass = 'important' | 'boring'
 export type ClassSource = 'rule' | 'default' | 'ai' | 'human' | 'generated'
 export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed'
 /** 'chat': no AI CLI. Summaries and notes come from the chat agent that started pr-xray (`pr-xray load`),
- *  and Ask/Flow hand the user a prompt to paste into their own AI chat. */
+ *  and Ask hands the user a prompt to paste into their own AI chat. */
 export type AiBackend = 'claude' | 'codex' | 'chat' | 'none'
 /** 'waiting': chat mode, until the chat agent's summaries and notes are loaded. */
 export type AiStatus = 'pending' | 'done' | 'error' | 'off' | 'waiting'
@@ -92,10 +92,10 @@ export interface Review {
   aiError?: string
   notesStatus: AiStatus
   notesError?: string
-  /** Which AI answers. `enable`: why Ask/Flow can't run and how to turn AI on.
+  /** Which AI answers. `enable`: why Ask can't run and how to turn AI on.
    *  `task`: chat mode, the task file the chat agent fills to add summaries and notes, while they're missing. */
   ai: { backend: AiBackend; enable?: string; task?: string }
-  /** Set for a self-contained HTML export: Ask and Flow are disabled. */
+  /** Set for a self-contained HTML export: Ask is disabled. */
   readOnly?: boolean
 }
 
@@ -133,25 +133,6 @@ export interface AskThread extends AskTarget {
   id: number
   messages: AskMessage[]
   updatedAt: string
-}
-
-export interface FlowStep {
-  n: number
-  text: string
-  file: string
-  symbol: string
-  exists: boolean
-  reachable: boolean
-  verified: boolean
-  line?: number
-  note?: string
-}
-
-export interface Flow {
-  id: number
-  question: string
-  steps: FlowStep[]
-  at: string
 }
 
 /** A prompt for the user to paste into their own AI chat (chat mode). */

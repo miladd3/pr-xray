@@ -1,7 +1,7 @@
 // Chat mode: no AI CLI on this machine, so the user's own AI chat (e.g. GitHub Copilot in VS Code) does the AI work.
 // - Summaries, importance and change notes: pr-xray writes a task file; the chat agent that started pr-xray writes the
 //   answer as JSON; running the same pr-xray command again loads it.
-// - Ask and Flow: the page builds a prompt for the user to paste into their chat, and takes the answer back.
+// - Ask: the page builds a prompt for the user to paste into their chat, and takes the answer back.
 // The prompts and rules here are shared with the AI CLI path, so both modes ask the same thing.
 // Everything here is pure text in, text out; review.ts does the state and file I/O.
 
@@ -64,13 +64,6 @@ export const OVERVIEW_RULES = `- overall: 1-2 sentences on what this change does
   - why: why this change needed this file, i.e. why it was changed, created or deleted.
 ${WHY_RULES.replace(/^/gm, '    ')}
   - points: [] unless the file is NEW (status "added") and important (by rule, or risky). Then: ${POINTS_RULES.replace(/\n/g, '\n    ')}`
-
-const FLOW_RULES = `Answer as a short numbered path through the code (max 10 steps), in the order things run.
-Rules:
-- Every step cites file (repo-relative path) and symbol (the function/method/class name exactly as defined, no parentheses).
-- Each step must be called by an earlier step's symbol, or be a return to an earlier step.
-- text: one plain line, max 15 words, say what happens. No filler.
-- Prefer the code as changed by this change.`
 
 const fence = (code: string) => {
   const ticks = code.match(/`{3,}/g)?.reduce((m, t) => Math.max(m, t.length + 1), 3) ?? 3
@@ -318,37 +311,4 @@ All changed files: ${a.changedFiles.join(', ')}
 
 Diff of ${a.path}:
 ${fence(a.fileDiff || '(no diff text)')}`
-}
-
-/** A flow question: for an AI CLI (answers in structured output), or a prompt to paste into a chat (`forChat`). */
-export function flowPrompt(a: { question: string; intent: string; changedFiles: string[]; forChat?: { sha: string; checkout?: string } }): string {
-  const c = a.forChat
-  return `${c ? `Trace the runtime flow through this code for a reviewer. Read the code to be sure.
-${whereCode(c.sha, c.checkout)}
-
-` : ''}Question: ${a.question}
-
-${FLOW_RULES}
-${c ? `
-Reply with only one JSON code block in this shape, nothing else:
-
-\`\`\`json
-{"steps": [{"text": "Checkout form posts the cart", "file": "src/checkout.ts", "symbol": "submitOrder"}]}
-\`\`\`
-` : ''}
-Intent of the change:
-${a.intent}
-
-Changed files: ${a.changedFiles.join(', ')}`
-}
-
-/** Steps out of a pasted flow answer: a JSON block, a bare JSON object or array, with or without chat text around it. */
-export function parseFlowAnswer(text: string): { text: string; file: string; symbol: string }[] {
-  for (const v of jsonIn(text)) {
-    const steps = Array.isArray(v) ? v : v?.steps
-    if (!Array.isArray(steps)) continue
-    const ok = steps.filter((s: any) => s && isStr(s.file) && isStr(s.symbol)).map((s: any) => ({ text: isStr(s.text) ? s.text : '', file: s.file, symbol: s.symbol }))
-    if (ok.length) return ok.slice(0, 20)
-  }
-  throw new AnswerError('no steps found in the answer. Paste the JSON block the chat replied with: {"steps": [{"text", "file", "symbol"}, …]}')
 }

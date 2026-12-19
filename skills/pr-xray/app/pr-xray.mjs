@@ -418,13 +418,11 @@ __export(store_exports, {
   cacheSet: () => cacheSet,
   createThread: () => createThread,
   fileStates: () => fileStates,
-  flows: () => flows,
   flush: () => flush,
   getRef: () => getRef,
   knownRepos: () => knownRepos,
   prune: () => prune,
   publicThreadById: () => publicThreadById,
-  saveFlow: () => saveFlow,
   saveRef: () => saveRef,
   saveThread: () => saveThread,
   setFileState: () => setFileState,
@@ -435,7 +433,7 @@ import { mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync, wri
 import { dirname } from "node:path";
 function load() {
   try {
-    const { approvals: _old, ...d } = JSON.parse(readFileSync2(storeFile, "utf8"));
+    const { approvals: _old, flows: _flows, ...d } = JSON.parse(readFileSync2(storeFile, "utf8"));
     return d?.version === 1 ? { ...empty(), ...d } : empty();
   } catch {
     return empty();
@@ -498,16 +496,6 @@ function saveThread(id, messages, sessionId) {
   t.updatedAt = now();
   save();
 }
-function flows(reviewKey) {
-  return data.flows.filter((f) => f.reviewKey === reviewKey).reverse().map(({ reviewKey: _k, ...f }) => clone(f));
-}
-function saveFlow(reviewKey, question, steps) {
-  const f = { id: ++data.seq, reviewKey, question, steps, at: now() };
-  data.flows.push(f);
-  save();
-  const { reviewKey: _k, ...out } = f;
-  return clone(out);
-}
 function saveRef(key, ref) {
   data.refs[key] = ref;
   data.seen[key] = now();
@@ -523,8 +511,7 @@ function prune(days) {
   for (const k of /* @__PURE__ */ new Set([
     ...Object.keys(data.refs),
     ...Object.keys(data.fileState),
-    ...data.threads.map((t) => t.reviewKey),
-    ...data.flows.map((f) => f.reviewKey)
+    ...data.threads.map((t) => t.reviewKey)
   ])) {
     if ((data.seen[k] ??= stamp) < cutoff) old.add(k);
   }
@@ -535,7 +522,6 @@ function prune(days) {
     for (const c of Object.keys(data.cache)) if (c === `overview:${k}` || c === `noted:${k}` || c.startsWith(`why:${k}:`)) delete data.cache[c];
   }
   data.threads = data.threads.filter((t) => !old.has(t.reviewKey));
-  data.flows = data.flows.filter((f) => !old.has(f.reviewKey));
   let answers = 0;
   for (const c of Object.keys(data.cache)) {
     if ((data.cacheAt[c] ??= stamp) < cutoff) {
@@ -555,7 +541,7 @@ var init_store = __esm({
   "src/server/store.ts"() {
     "use strict";
     init_paths();
-    empty = () => ({ version: 1, seq: 0, cache: {}, fileState: {}, threads: [], flows: [], refs: {}, seen: {}, cacheAt: {} });
+    empty = () => ({ version: 1, seq: 0, cache: {}, fileState: {}, threads: [], refs: {}, seen: {}, cacheAt: {} });
     data = load();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     clone = (v) => structuredClone(v);
@@ -2166,8 +2152,8 @@ ${ctx.indent}`;
         const vs0 = valueStr[0];
         const nl0 = valueStr.indexOf("\n");
         const hasNewline = nl0 !== -1;
-        const flow2 = ctx.inFlow ?? value.flow ?? value.items.length === 0;
-        if (hasNewline || !flow2) {
+        const flow = ctx.inFlow ?? value.flow ?? value.items.length === 0;
+        if (hasNewline || !flow) {
           let hasPropsLine = false;
           if (hasNewline && (vs0 === "&" || vs0 === "!")) {
             let sp0 = valueStr.indexOf(" ");
@@ -2393,8 +2379,8 @@ var require_stringifyCollection = __commonJS({
     var stringify = require_stringify();
     var stringifyComment = require_stringifyComment();
     function stringifyCollection(collection, ctx, options) {
-      const flow2 = ctx.inFlow ?? collection.flow;
-      const stringify2 = flow2 ? stringifyFlowCollection : stringifyBlockCollection;
+      const flow = ctx.inFlow ?? collection.flow;
+      const stringify2 = flow ? stringifyFlowCollection : stringifyBlockCollection;
       return stringify2(collection, ctx, options);
     }
     function stringifyBlockCollection({ comment, items }, ctx, { blockItemPrefix, flowChars, itemIndent, onChompKeep, onComment }) {
@@ -4037,7 +4023,7 @@ var require_Document = __commonJS({
           options = replacer;
           replacer = void 0;
         }
-        const { aliasDuplicateObjects, anchorPrefix, flow: flow2, keepUndefined, onTagObj, tag } = options ?? {};
+        const { aliasDuplicateObjects, anchorPrefix, flow, keepUndefined, onTagObj, tag } = options ?? {};
         const { onAnchor, setAnchors, sourceObjects } = anchors.createNodeAnchors(
           this,
           // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
@@ -4053,7 +4039,7 @@ var require_Document = __commonJS({
           sourceObjects
         };
         const node = createNode.createNode(value, tag, ctx);
-        if (flow2 && identity.isCollection(node))
+        if (flow && identity.isCollection(node))
           node.flow = true;
         setAnchors();
         return node;
@@ -4301,7 +4287,7 @@ ${pointer}
 var require_resolve_props = __commonJS({
   "node_modules/yaml/dist/compose/resolve-props.js"(exports) {
     "use strict";
-    function resolveProps(tokens, { flow: flow2, indicator, next, offset, onError, parentIndent, startOnNewline }) {
+    function resolveProps(tokens, { flow, indicator, next, offset, onError, parentIndent, startOnNewline }) {
       let spaceBefore = false;
       let atNewline = startOnNewline;
       let hasSpace = startOnNewline;
@@ -4330,7 +4316,7 @@ var require_resolve_props = __commonJS({
         }
         switch (token.type) {
           case "space":
-            if (!flow2 && (indicator !== "doc-start" || next?.type !== "flow-collection") && token.source.includes("	")) {
+            if (!flow && (indicator !== "doc-start" || next?.type !== "flow-collection") && token.source.includes("	")) {
               tab = token;
             }
             hasSpace = true;
@@ -4386,15 +4372,15 @@ var require_resolve_props = __commonJS({
             if (anchor || tag)
               onError(token, "BAD_PROP_ORDER", `Anchors and tags must be after the ${token.source} indicator`);
             if (found)
-              onError(token, "UNEXPECTED_TOKEN", `Unexpected ${token.source} in ${flow2 ?? "collection"}`);
+              onError(token, "UNEXPECTED_TOKEN", `Unexpected ${token.source} in ${flow ?? "collection"}`);
             found = token;
             atNewline = indicator === "seq-item-ind" || indicator === "explicit-key-ind";
             hasSpace = false;
             break;
           case "comma":
-            if (flow2) {
+            if (flow) {
               if (comma)
-                onError(token, "UNEXPECTED_TOKEN", `Unexpected , in ${flow2}`);
+                onError(token, "UNEXPECTED_TOKEN", `Unexpected , in ${flow}`);
               comma = token;
               atNewline = false;
               hasSpace = false;
@@ -8415,36 +8401,7 @@ All changed files: ${a.changedFiles.join(", ")}
 Diff of ${a.path}:
 ${fence(a.fileDiff || "(no diff text)")}`;
 }
-function flowPrompt(a) {
-  const c = a.forChat;
-  return `${c ? `Trace the runtime flow through this code for a reviewer. Read the code to be sure.
-${whereCode(c.sha, c.checkout)}
-
-` : ""}Question: ${a.question}
-
-${FLOW_RULES}
-${c ? `
-Reply with only one JSON code block in this shape, nothing else:
-
-\`\`\`json
-{"steps": [{"text": "Checkout form posts the cart", "file": "src/checkout.ts", "symbol": "submitOrder"}]}
-\`\`\`
-` : ""}
-Intent of the change:
-${a.intent}
-
-Changed files: ${a.changedFiles.join(", ")}`;
-}
-function parseFlowAnswer(text) {
-  for (const v of jsonIn(text)) {
-    const steps = Array.isArray(v) ? v : v?.steps;
-    if (!Array.isArray(steps)) continue;
-    const ok = steps.filter((s) => s && isStr(s.file) && isStr(s.symbol)).map((s) => ({ text: isStr(s.text) ? s.text : "", file: s.file, symbol: s.symbol }));
-    if (ok.length) return ok.slice(0, 20);
-  }
-  throw new AnswerError('no steps found in the answer. Paste the JSON block the chat replied with: {"steps": [{"text", "file", "symbol"}, \u2026]}');
-}
-var WHY_RULES, EXPLAIN_RULES, NOTE_CAP, NOTES_RULES, POINTS_RULES, SOURCE_NOTE, OVERVIEW_RULES, FLOW_RULES, fence, fileList, overviewPrompt, AnswerError, isStr, sample, cleanPath;
+var WHY_RULES, EXPLAIN_RULES, NOTE_CAP, NOTES_RULES, POINTS_RULES, SOURCE_NOTE, OVERVIEW_RULES, fence, fileList, overviewPrompt, AnswerError, isStr, sample, cleanPath;
 var init_chat = __esm({
   "src/server/chat.ts"() {
     "use strict";
@@ -8487,12 +8444,6 @@ ${EXPLAIN_RULES}`;
   - why: why this change needed this file, i.e. why it was changed, created or deleted.
 ${WHY_RULES.replace(/^/gm, "    ")}
   - points: [] unless the file is NEW (status "added") and important (by rule, or risky). Then: ${POINTS_RULES.replace(/\n/g, "\n    ")}`;
-    FLOW_RULES = `Answer as a short numbered path through the code (max 10 steps), in the order things run.
-Rules:
-- Every step cites file (repo-relative path) and symbol (the function/method/class name exactly as defined, no parentheses).
-- Each step must be called by an earlier step's symbol, or be a return to an earlier step.
-- text: one plain line, max 15 words, say what happens. No filler.
-- Prefer the code as changed by this change.`;
     fence = (code) => {
       const ticks = code.match(/`{3,}/g)?.reduce((m, t) => Math.max(m, t.length + 1), 3) ?? 3;
       return `${"`".repeat(ticks)}
@@ -8533,10 +8484,7 @@ __export(review_exports, {
   explain: () => explain,
   explainPrompt: () => explainPrompt,
   fileView: () => fileView,
-  flow: () => flow,
-  flowPrompt: () => flowPrompt2,
   getReview: () => getReview,
-  listFlows: () => listFlows,
   listThreads: () => listThreads,
   loadChatAnswer: () => loadChatAnswer,
   openReview: () => openReview,
@@ -9041,51 +8989,6 @@ function explainPrompt(key, path) {
   requireChat();
   return { prompt: notesPrompt({ ...notesInput(st, path), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) };
 }
-function listFlows(key) {
-  state(key);
-  return flows(key);
-}
-function flowPrompt2(key, question) {
-  const st = state(key);
-  requireChat();
-  return { prompt: flowPrompt({ ...flowInput(st, question), forChat: { sha: st.headSha, checkout: checkoutFor(st) } }) };
-}
-async function flow(key, question, answer) {
-  const st = state(key);
-  if (typeof answer === "string") {
-    requireChat();
-    return checkFlow(st, question, parseFlowAnswer(answer));
-  }
-  requireAi();
-  const { data: data2 } = await runAgent({
-    priority: "interactive",
-    tier: "smart",
-    cwd: worktree(st),
-    readFiles: true,
-    systemPrompt: "You trace runtime flow through code for a reviewer. Read the code to be sure. Never edit files.",
-    schema: FLOW_SCHEMA,
-    prompt: flowPrompt(flowInput(st, question))
-  });
-  return checkFlow(st, question, data2.steps);
-}
-function checkFlow(st, question, answer) {
-  const steps = [];
-  const path = [];
-  for (const [i, s] of answer.entries()) {
-    const name = s.symbol.replace(/\(.*$/, "").split(/\.|::/).pop().trim();
-    const file = s.file.replace(/^\.?\//, "");
-    const here = st.index.byName.get(name)?.find((d) => d.file === file);
-    const elsewhere = here ? void 0 : st.index.find(name);
-    const exists = !!here;
-    const reachable = i === 0 || !!here && path.some((d) => d === here || mentions(st.index.body(d), name));
-    let note;
-    if (!exists) note = elsewhere ? `\`${name}\` is defined in ${elsewhere.file}, not ${file}` : `\`${name}\` not found in ${file}`;
-    else if (!reachable) note = `no earlier step calls \`${name}\``;
-    steps.push({ n: i + 1, text: s.text, file, symbol: name, exists, reachable, verified: exists && reachable, line: here?.startLine, note });
-    if (here) path.push(here);
-  }
-  return saveFlow(st.key, question, steps);
-}
 function setFile(key, path, patch) {
   state(key);
   setFileState(key, path, patch);
@@ -9102,7 +9005,7 @@ function retryAi(key) {
   }
   return getReview(key);
 }
-var states, hash, httpError, MAX_DIFF, STR, object, listOf, BOOL, LIST, EXPLAINED, OVERVIEW_SCHEMA, NOTES_SCHEMA, FLOW_SCHEMA, building, fullDiff, notedKey, created, fileDiff, bullets, whyKey, flowInput;
+var states, hash, httpError, MAX_DIFF, STR, object, BOOL, LIST, EXPLAINED, OVERVIEW_SCHEMA, NOTES_SCHEMA, building, fullDiff, notedKey, created, fileDiff, bullets, whyKey;
 var init_review = __esm({
   "src/server/review.ts"() {
     "use strict";
@@ -9120,7 +9023,6 @@ var init_review = __esm({
     MAX_DIFF = 15e4;
     STR = { type: "string" };
     object = (properties) => ({ type: "object", required: Object.keys(properties), properties });
-    listOf = (name, item) => object({ [name]: { type: "array", items: item } });
     BOOL = { type: "boolean" };
     LIST = { type: "array", items: STR };
     EXPLAINED = { title: STR, text: STR, evidence: STR, unsure: BOOL };
@@ -9140,7 +9042,6 @@ var init_review = __esm({
       notes: { type: "array", items: object({ file: STR, blocks: LIST, ...EXPLAINED }) },
       skipped: { type: "array", items: object({ file: STR, blocks: LIST }) }
     });
-    FLOW_SCHEMA = listOf("steps", object({ text: STR, file: STR, symbol: STR }));
     building = /* @__PURE__ */ new Map();
     fullDiff = (st) => [...st.diffs.values()].join("\n");
     notedKey = (key) => `noted:${key}`;
@@ -9148,7 +9049,6 @@ var init_review = __esm({
     fileDiff = (st, path) => st.diffs.get(path) ?? "";
     bullets = (defs) => defs.map((c) => `- ${c.file}:${c.startLine} ${c.name}`).join("\n") || "(none found)";
     whyKey = (key, path) => `why:${key}:${path}`;
-    flowInput = (st, question) => ({ question, intent: intent(st), changedFiles: st.files.map((f) => f.path) });
   }
 });
 
@@ -9176,9 +9076,6 @@ function defineRoutes(info) {
   route("GET", "/api/reviews/:key/threads", (p) => listThreads(p.key));
   route("POST", "/api/reviews/:key/ask", (p, _, b) => ask(p.key, b));
   route("POST", "/api/reviews/:key/ask-prompt", (p, _, b) => askPrompt2(p.key, b));
-  route("GET", "/api/reviews/:key/flows", (p) => listFlows(p.key));
-  route("POST", "/api/reviews/:key/flows", (p, _, b) => flow(p.key, b.question, b.answer));
-  route("POST", "/api/reviews/:key/flow-prompt", (p, _, b) => flowPrompt2(p.key, b.question));
   route("POST", "/api/reviews/:key/why", (p, _, b) => why(p.key, String(b.path ?? ""), b.answer));
   route("POST", "/api/reviews/:key/why-prompt", (p, _, b) => whyPrompt2(p.key, String(b.path ?? "")));
   route("POST", "/api/reviews/:key/notes", (p, _, b) => explain(p.key, String(b.path ?? ""), b.answer));
@@ -9364,7 +9261,6 @@ async function writeStatic(ref, dist, out, progress) {
   const responses = {};
   responses[`/reviews/${k}`] = { ...r, readOnly: true };
   responses[`/reviews/${k}/threads`] = listThreads(k);
-  responses[`/reviews/${k}/flows`] = listFlows(k);
   for (const f of r.files) {
     responses[`/reviews/${k}/file?${new URLSearchParams({ path: f.path })}`] = await fileView(k, f.path);
   }
@@ -9629,7 +9525,7 @@ Options:
 
 AI: uses \`claude\` if logged in, else \`codex\` if logged in, else your own AI chat (chat mode, e.g. GitHub
 Copilot in VS Code): pr-xray prints a task file for the chat agent to fill with summaries and notes, and the
-page's Ask and Flow give you prompts to paste into your chat. PR_XRAY_AI=claude|codex|chat|none forces one.
+page's Ask and Explain give you prompts to paste into your chat. PR_XRAY_AI=claude|codex|chat|none forces one.
 Data and worktrees live in ${cacheDir}. The server listens on ${HOST} only.`;
 var say = (msg) => console.log(`${NAME}: ${msg}`);
 var plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -9771,7 +9667,7 @@ async function serve(ref, opts) {
 function aiLine(r) {
   const b = r.ai.backend;
   if (b === "none") return "AI: off (PR_XRAY_AI=none). The diff and code view work.";
-  if (b === "chat") return "AI: your AI chat (no logged-in claude or codex CLI found). Ask and Flow in the page give you prompts to paste into it.";
+  if (b === "chat") return "AI: your AI chat (no logged-in claude or codex CLI found). Ask and Explain in the page give you prompts to paste into it.";
   return `AI: ${b} (your own logged-in CLI)`;
 }
 function chatTaskLine(r) {
@@ -9896,7 +9792,7 @@ async function main() {
     try {
       const { bytes, review: r } = await writeStatic2(ref, DIST, out, say);
       if (r.aiStatus === "error") say(`AI summary failed: ${r.aiError}`);
-      say(`wrote ${out} (${Math.round(bytes / 1024)} KB). Open it in any browser; Ask and Flow are disabled in it.`);
+      say(`wrote ${out} (${Math.round(bytes / 1024)} KB). Open it in any browser; Ask is disabled in it.`);
     } finally {
       tidy();
     }

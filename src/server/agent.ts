@@ -1,6 +1,6 @@
 // Runs the user's own logged-in AI CLI: `claude -p` or `codex exec`. No tokens are read or stored here;
 // login is checked with each CLI's own status command.
-// A small queue keeps interactive requests (hover, ask, flow) ahead of background passes.
+// A small queue keeps interactive requests (ask, explain) ahead of background passes.
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,7 +12,7 @@ export type Priority = 'interactive' | 'background'
 export interface AgentCall {
   prompt: string
   cwd: string
-  /** 'fast' for summaries and notes, 'smart' for ask and flow. */
+  /** 'fast' for summaries and notes, 'smart' for ask. */
   tier: 'fast' | 'smart'
   /** Let the agent read files in `cwd`. Without it, all context is in the prompt. */
   readFiles?: boolean

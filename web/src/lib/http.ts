@@ -12,7 +12,7 @@ const baked = (window as { __PR_XRAY_STATIC__?: StaticData }).__PR_XRAY_STATIC__
 /** Review key of a static export, or undefined when talking to a live server. */
 export const staticKey = baked?.key
 
-export const READ_ONLY_MESSAGE = 'This is a saved copy of the review. Ask, Flow and review marks need the live pr-xray server.'
+export const READ_ONLY_MESSAGE = 'This is a saved copy of the review. Ask and review marks need the live pr-xray server.'
 
 function fromBaked<T>(method: string, path: string): T {
   if (method !== 'GET') throw new HttpError(405, READ_ONLY_MESSAGE)

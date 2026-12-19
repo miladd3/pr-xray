@@ -3,30 +3,28 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { storeFile } from './paths.ts'
-import type { AskMessage, AskTarget, AskThread, FileClass, Flow, FlowStep, ReviewRef } from '../shared/types.ts'
+import type { AskMessage, AskTarget, AskThread, FileClass, ReviewRef } from '../shared/types.ts'
 
 interface FileState { override?: FileClass; reviewed?: boolean }
 interface ThreadRec extends AskThread { reviewKey: string; sessionId?: string }
-interface FlowRec extends Flow { reviewKey: string }
 interface Data {
   version: 1
   seq: number
   cache: Record<string, unknown>
   fileState: Record<string, Record<string, FileState>>
   threads: ThreadRec[]
-  flows: FlowRec[]
   refs: Record<string, ReviewRef>
   /** When each review was last opened, and each cache entry last used: `pr-xray clean` drops old ones. */
   seen: Record<string, string>
   cacheAt: Record<string, string>
 }
 
-const empty = (): Data => ({ version: 1, seq: 0, cache: {}, fileState: {}, threads: [], flows: [], refs: {}, seen: {}, cacheAt: {} })
+const empty = (): Data => ({ version: 1, seq: 0, cache: {}, fileState: {}, threads: [], refs: {}, seen: {}, cacheAt: {} })
 
 function load(): Data {
   try {
-    // `approvals`: left by older versions, which had Approve buttons.
-    const { approvals: _old, ...d } = JSON.parse(readFileSync(storeFile, 'utf8')) as Data & { approvals?: unknown }
+    // `approvals` and `flows`: left by older versions, which had Approve buttons and a Flow tab.
+    const { approvals: _old, flows: _flows, ...d } = JSON.parse(readFileSync(storeFile, 'utf8')) as Data & { approvals?: unknown; flows?: unknown }
     return d?.version === 1 ? { ...empty(), ...d } : empty()
   } catch {
     return empty()
@@ -111,19 +109,6 @@ export function saveThread(id: number, messages: AskMessage[], sessionId?: strin
   save()
 }
 
-export function flows(reviewKey: string): Flow[] {
-  return data.flows.filter((f) => f.reviewKey === reviewKey).reverse()
-    .map(({ reviewKey: _k, ...f }) => clone(f))
-}
-
-export function saveFlow(reviewKey: string, question: string, steps: FlowStep[]): Flow {
-  const f: FlowRec = { id: ++data.seq, reviewKey, question, steps, at: now() }
-  data.flows.push(f)
-  save()
-  const { reviewKey: _k, ...out } = f
-  return clone(out)
-}
-
 /** Remember what a review key points at, so /review/<key> links work after a restart. */
 export function saveRef(key: string, ref: ReviewRef) {
   data.refs[key] = ref
@@ -143,7 +128,7 @@ export function prune(days: number): { reviews: number; answers: number } {
   const stamp = now()
   const old = new Set<string>()
   for (const k of new Set([...Object.keys(data.refs), ...Object.keys(data.fileState),
-    ...data.threads.map((t) => t.reviewKey), ...data.flows.map((f) => f.reviewKey)])) {
+    ...data.threads.map((t) => t.reviewKey)])) {
     if ((data.seen[k] ??= stamp) < cutoff) old.add(k)
   }
   for (const k of old) {
@@ -151,7 +136,6 @@ export function prune(days: number): { reviews: number; answers: number } {
     for (const c of Object.keys(data.cache)) if (c === `overview:${k}` || c === `noted:${k}` || c.startsWith(`why:${k}:`)) delete data.cache[c]
   }
   data.threads = data.threads.filter((t) => !old.has(t.reviewKey))
-  data.flows = data.flows.filter((f) => !old.has(f.reviewKey))
   let answers = 0
   for (const c of Object.keys(data.cache)) {
     if ((data.cacheAt[c] ??= stamp) < cutoff) { delete data.cache[c]; answers++ }

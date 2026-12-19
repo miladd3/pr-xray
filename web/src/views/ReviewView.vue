@@ -3,21 +3,17 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useReview, useFileView } from '@/composables/useReview'
 import { useAsk } from '@/composables/useAsk'
-import { useFlows } from '@/composables/useFlows'
 import { useExplain } from '@/composables/useExplain'
 import ReviewHeader from '@/components/ReviewHeader.vue'
 import FileList from '@/components/FileList.vue'
 import FileHeader from '@/components/FileHeader.vue'
-import FlowPanel from '@/components/FlowPanel.vue'
 import AskPanel from '@/components/AskPanel.vue'
 import CodeView from '@/components/CodeView.vue'
-import TabBar from '@/components/TabBar.vue'
 import FileWhy from '@/components/FileWhy.vue'
 import BaseModal from '@/components/BaseModal.vue'
 import ChatHandoff from '@/components/ChatHandoff.vue'
 import { READ_ONLY_MESSAGE } from '@/lib/http'
 import { whyTitle } from '@/lib/why'
-import type { FlowStep } from '@shared/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,16 +21,15 @@ const { review, error, loading, important, boring, reviewedCount, checking, open
 const key = () => review.value?.key
 const fileView = useFileView(key)
 const ask = useAsk(key)
-const flows = useFlows(key)
 const explain = useExplain(key, learn)
 
 const codeView = ref<InstanceType<typeof CodeView>>()
 const selectedPath = computed(() => (route.query.file as string | undefined) ?? important.value[0]?.path ?? review.value?.files[0]?.path)
 const selected = computed(() => review.value?.files.find((f) => f.path === selectedPath.value))
 const readOnly = computed(() => !!review.value?.readOnly)
-/** Why Ask/Flow can't run here (no AI CLI logged in, or a saved copy), or null when they can. */
+/** Why Ask can't run here (no AI CLI logged in, or a saved copy), or null when they can. */
 const aiBlocked = computed(() => (readOnly.value ? READ_ONLY_MESSAGE : review.value?.ai.enable ?? null))
-/** No AI CLI: Ask and Flow hand the user a prompt for their own AI chat. */
+/** No AI CLI: Ask and Explain hand the user a prompt for their own AI chat. */
 const chatMode = computed(() => !readOnly.value && review.value?.ai.backend === 'chat')
 /** What the review's AI passes are still writing about the open file. Notes are only written for important files. */
 const writing = computed(() => {
@@ -72,15 +67,6 @@ function dismissSheet() {
   notesOpen.value = false
 }
 
-const tab = computed({
-  get: () => (route.query.tab === 'flow' ? 'flow' : 'files'),
-  set: (t: string) => router.replace({ query: { ...route.query, tab: t === 'files' ? undefined : t } }),
-})
-const tabs = computed(() => [
-  { id: 'files', label: 'Files', count: review.value?.files.length },
-  { id: 'flow', label: 'Flow', count: flows.flows.value.length },
-])
-
 function select(path: string, line?: number) {
   drawerOpen.value = false
   pendingLine = line ?? null
@@ -100,13 +86,8 @@ onMounted(async () => {
   if (review.value) {
     if (selectedPath.value) fileView.load(selectedPath.value)
     ask.load()
-    flows.load()
   }
 })
-
-function gotoStep(s: FlowStep) {
-  if (s.exists) select(s.file, s.line)
-}
 
 function toggleClass() {
   const f = selected.value!
@@ -151,28 +132,13 @@ function toggleClass() {
           @click="drawerOpen ? (drawerOpen = false) : dismissSheet()"
         />
         <aside class="review-view-sidebar">
-          <TabBar v-model="tab" class="review-view-tabs" :tabs="tabs" />
           <FileList
-            v-if="tab === 'files'"
             :important="important"
             :boring="boring"
             :boring-summary="review.overview?.boringSummary"
             :checking="checking"
             :active-path="selectedPath"
             @select="select"
-          />
-          <FlowPanel
-            v-else
-            :flows="flows.flows.value"
-            :tracing="flows.tracing.value"
-            :error="flows.error.value"
-            :disabled-reason="aiBlocked"
-            :chat-mode="chatMode"
-            :handoff="flows.handoff.value"
-            @trace="(q) => (chatMode ? flows.prepare(q) : flows.trace(q))"
-            @goto="gotoStep"
-            @save-answer="flows.saveAnswer"
-            @cancel-handoff="flows.cancelHandoff"
           />
         </aside>
 
@@ -270,7 +236,6 @@ function toggleClass() {
   border-right: 1px solid var(--color-border);
   overflow-y: auto;
 }
-.review-view-tabs { margin: 0 var(--space-1); }
 .review-view-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .review-view-code { flex: 1; }
 .review-view-unchanged {
