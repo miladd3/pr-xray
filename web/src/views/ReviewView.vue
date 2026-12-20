@@ -175,7 +175,7 @@ function toggleClass() {
             :file="fileView.view.value"
             :notes="shownFile?.notes"
             :pending="writing.notes"
-            :ask="shownFile?.ask"
+            :file-ask="shownFile?.ask"
             :prompts="review.prompts"
             @ask="(blocks, title) => ask.focus({ file: fileView.view.value!.path, symbol: title, blocks })"
           />
