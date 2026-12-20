@@ -5,13 +5,15 @@ import type { ChangedFile, ChatPrompt } from '@shared/types'
 /** 'why': why the file is part of the change. 'notes': its edits, or a new file's key behaviors. */
 export type ExplainKind = 'why' | 'notes'
 
+/** Legacy handoff: the prompt to paste for one file, until its answer is saved. */
+export interface ExplainHandoff { kind: ExplainKind; file: ChangedFile; prompt: string }
+
 /** Explanations asked for by hand, when the review doesn't have them. */
 export function useExplain(key: () => string | undefined, onLearned: (path: string, patch: Partial<ChangedFile>) => void) {
   /** What's running or failed, by `kind|path`, so switching files doesn't mix them up. */
   const busy = reactive(new Set<string>())
   const errors = reactive(new Map<string, string>())
-  /** Chat mode: the prompt to paste for one file, until its answer is saved. */
-  const handoff = ref<{ kind: ExplainKind; file: ChangedFile; prompt: string } | null>(null)
+  const handoff = ref<ExplainHandoff | null>(null)
   const id = (kind: ExplainKind, path: string) => `${kind}|${path}`
 
   async function run(kind: ExplainKind, path: string, action: () => Promise<void>) {

@@ -1,10 +1,9 @@
 // `pr-xray clean`: free what pr-xray keeps after the server stops. The running server is stopped first (by the CLI).
-import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, rmSync, statSync, truncateSync } from 'node:fs'
 import { join } from 'node:path'
 import { cacheDir, handoffDir, logFile, reposDir, worktreesDir } from '../store/paths.ts'
+import { gitSync as git } from '../git/git.ts'
 
-const git = (repo: string, args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 
 function size(path: string): number {
   try {

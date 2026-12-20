@@ -1,8 +1,8 @@
 // Read-only checkouts of a review's head commit, so an AI with file tools reads the right version of the code.
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { worktreesDir } from '../store/paths.ts'
+import { gitSync } from '../git/git.ts'
 import { hash, type State } from './state.ts'
 
 /** Worktrees this process created: removed again on exit. */
@@ -13,7 +13,7 @@ export function worktree(st: State): string {
   const dir = join(worktreesDir, `${hash(st.ref.repo).slice(0, 8)}-${st.headSha.slice(0, 12)}`)
   if (!existsSync(dir)) {
     mkdirSync(worktreesDir, { recursive: true })
-    execFileSync('git', ['-C', st.ref.repo, 'worktree', 'add', '--detach', dir, st.headSha], { stdio: 'ignore' })
+    gitSync(st.ref.repo, ['worktree', 'add', '--detach', dir, st.headSha])
   }
   if (!created.has(dir)) created.set(dir, st.ref.repo)
   return dir
@@ -23,10 +23,10 @@ export function worktree(st: State): string {
 export function cleanupWorktrees() {
   for (const [dir, repo] of created) {
     try {
-      execFileSync('git', ['-C', repo, 'worktree', 'remove', '--force', dir], { stdio: 'ignore' })
+      gitSync(repo, ['worktree', 'remove', '--force', dir])
     } catch {
       rmSync(dir, { recursive: true, force: true })
-      try { execFileSync('git', ['-C', repo, 'worktree', 'prune'], { stdio: 'ignore' }) } catch { /* repo gone */ }
+      try { gitSync(repo, ['worktree', 'prune']) } catch { /* repo gone */ }
     }
   }
   created.clear()

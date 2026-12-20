@@ -1,29 +1,18 @@
 // Turns the CLI argument (PR link, base..head, or a branch) into a ReviewRef on a local repo.
-import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { cacheDir, reposDir } from '../store/paths.ts'
+import { tryGit, tryRun, type RunResult } from '../git/git.ts'
 import type { ReviewRef } from '../shared/types.ts'
 
 /** An error caused by input or environment: printed as one line, no stack trace. */
 export class UserError extends Error {}
 
-interface Run { code: number; out: string; err: string; missing?: boolean }
-
-function run(bin: string, args: string[], cwd?: string, env?: Record<string, string>): Promise<Run> {
-  return new Promise((resolve) => {
-    execFile(bin, args, { cwd, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } }, (err, out, stderr) => {
-      const e = err as (NodeJS.ErrnoException & { code?: number | string }) | null
-      if (e && e.code === 'ENOENT') return resolve({ code: -1, out: '', err: '', missing: true })
-      resolve({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, out: String(out), err: String(stderr) })
-    })
-  })
-}
-
 const lastLine = (s: string) => s.trim().split('\n').filter(Boolean).pop()?.replace(/^(fatal|error): /, '') ?? ''
 
-async function git(repo: string, args: string[], env?: Record<string, string>): Promise<Run> {
-  const r = await run('git', ['-C', repo, ...args], undefined, env)
+/** Run git in `repo` (undefined: outside a repository). A failure is in the result; a missing git is a UserError. */
+async function git(repo: string | undefined, args: string[], env?: Record<string, string>): Promise<RunResult> {
+  const r = await tryGit(repo, args, env)
   if (r.missing) throw new UserError('git is not installed. Install it from https://git-scm.com and try again.')
   return r
 }
@@ -150,7 +139,7 @@ const GH_HINT = 'install GitHub CLI (https://cli.github.com) and run "gh auth lo
 
 async function prInfo(owner: string, name: string, n: number, url: string): Promise<PrInfo> {
   // 1. gh, if installed and logged in (works for private repos).
-  const gh = await run('gh', ['pr', 'view', url, '--json', 'baseRefName,headRefName,headRepositoryOwner,title,body'])
+  const gh = await tryRun('gh', ['pr', 'view', url, '--json', 'baseRefName,headRefName,headRepositoryOwner,title,body'])
   if (!gh.missing && gh.code === 0) {
     const j = JSON.parse(gh.out)
     return { base: j.baseRefName, head: j.headRefName, headOwner: j.headRepositoryOwner?.login, title: j.title, body: j.body }
@@ -194,8 +183,7 @@ async function localRepoFor(owner: string, name: string, repoOpt: string | undef
   if (!existsSync(join(cached, 'HEAD')) && !existsSync(join(cached, '.git'))) {
     mkdirSync(reposDir, { recursive: true })
     process.stderr.write(`pr-xray: cloning ${owner}/${name} into ${cached} (first time only)…\n`)
-    const r = await run('git', ['clone', '--quiet', '--bare', '--filter=blob:limit=1m', url, cached])
-    if (r.missing) throw new UserError('git is not installed. Install it from https://git-scm.com and try again.')
+    const r = await git(undefined, ['clone', '--quiet', '--bare', '--filter=blob:limit=1m', url, cached])
     if (r.code !== 0) throw new UserError(`git clone ${url} failed: ${lastLine(r.err)}`)
   }
   return { repo: cached, remote: url }

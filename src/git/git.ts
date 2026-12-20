@@ -1,5 +1,5 @@
-// Thin wrapper around the git CLI. The only module that runs `git`.
-import { execFile, spawn } from 'node:child_process'
+// Thin wrapper around the git CLI. The only module that runs `git` (and, through tryRun, the GitHub CLI).
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import type { FileStatus, RemovedBlock } from '../shared/types.ts'
 
 function git(repo: string, args: string[], input?: string): Promise<string> {
@@ -10,6 +10,30 @@ function git(repo: string, args: string[], input?: string): Promise<string> {
     })
     if (input !== undefined) proc.stdin?.end(input)
   })
+}
+
+/** A command that may fail: exit code and output. `missing`: the program isn't installed. */
+export interface RunResult { code: number; out: string; err: string; missing?: boolean }
+
+/** Run a command (git, or the GitHub CLI) without throwing when it fails, and without git prompts (a fetch never
+ *  waits for a password). */
+export function tryRun(bin: string, args: string[], env?: Record<string, string>): Promise<RunResult> {
+  return new Promise((resolve) => {
+    execFile(bin, args, { maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } }, (err, out, stderr) => {
+      const e = err as (NodeJS.ErrnoException & { code?: number | string }) | null
+      if (e && e.code === 'ENOENT') return resolve({ code: -1, out: '', err: '', missing: true })
+      resolve({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, out: String(out), err: String(stderr) })
+    })
+  })
+}
+
+/** Run git without throwing when it fails. `repo` undefined: outside a repository (e.g. clone). */
+export const tryGit = (repo: string | undefined, args: string[], env?: Record<string, string>) =>
+  tryRun('git', repo === undefined ? args : ['-C', repo, ...args], env)
+
+/** Run git and wait for it: for exit handlers, which can't wait for a promise, and `pr-xray clean`. Throws when it fails. */
+export function gitSync(repo: string, args: string[]): string {
+  return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 }
 
 export async function resolveSha(repo: string, ref: string): Promise<string> {

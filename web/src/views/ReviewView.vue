@@ -11,10 +11,8 @@ import FileHeader from '@/components/file/FileHeader.vue'
 import AskPanel from '@/components/ask/AskPanel.vue'
 import CodeView from '@/components/file/CodeView.vue'
 import FileWhy from '@/components/file/FileWhy.vue'
-import BaseModal from '@/components/base/BaseModal.vue'
-import LegacyHandoff from '@/components/legacy-handoff/LegacyHandoff.vue'
+import LegacyExplainModal from '@/components/legacy-handoff/LegacyExplainModal.vue'
 import { READ_ONLY_MESSAGE } from '@/lib/http'
-import { whyTitle } from '@/lib/why'
 
 const route = useRoute()
 const router = useRouter()
@@ -203,22 +201,13 @@ function toggleClass() {
         />
       </div>
 
-      <BaseModal
-        :open="!!explain.handoff.value"
-        :title="explain.handoff.value ? `${whyTitle(explain.handoff.value.file)}: ask your AI chat` : ''"
-        @close="explain.cancel"
-      >
-        <LegacyHandoff
-          v-if="explain.handoff.value"
-          :key="explain.handoff.value.prompt"
-          :prompt="explain.handoff.value.prompt"
-          answer-hint="answer"
-          :saving="explain.isBusy(explain.handoff.value.kind, explain.handoff.value.file.path)"
-          :error="explain.errorOf(explain.handoff.value.kind, explain.handoff.value.file.path)"
-          @save="explain.saveAnswer"
-          @cancel="explain.cancel"
-        />
-      </BaseModal>
+      <LegacyExplainModal
+        :handoff="explain.handoff.value"
+        :saving="!!explain.handoff.value && explain.isBusy(explain.handoff.value.kind, explain.handoff.value.file.path)"
+        :error="explain.handoff.value && explain.errorOf(explain.handoff.value.kind, explain.handoff.value.file.path)"
+        @save="explain.saveAnswer"
+        @cancel="explain.cancel"
+      />
     </template>
   </div>
 </template>
