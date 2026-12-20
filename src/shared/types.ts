@@ -121,6 +121,8 @@ export interface Review {
   overview?: { overall: string; boringSummary: string }
   /** What the developer asked their coding agent in the sessions that wrote this change. Empty: none found. */
   prompts: AgentPrompt[]
+  /** 'pending' while the agents' session logs are read; 'off' with PR_XRAY_SESSIONS=0. */
+  askStatus: AiStatus
   /** The AI's check of each file against the prompts. 'off' when there are no prompts or no AI CLI. */
   scopeStatus: AiStatus
   /** 'pending' while the AI overview pass is running; 'off' when no AI CLI is logged in. */

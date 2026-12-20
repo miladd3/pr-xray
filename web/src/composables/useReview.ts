@@ -18,7 +18,8 @@ export function useReview() {
     clearTimeout(timer)
     const r = review.value
     if (!r) return
-    const busy = r.aiStatus === 'pending' || r.notesStatus === 'pending'
+    // The prompts and their scope check arrive after the summaries: keep checking until they're in too.
+    const busy = [r.aiStatus, r.notesStatus, r.askStatus, r.scopeStatus].includes('pending')
     // Chat mode: the chat agent may load its summaries any time; check now and then.
     const waiting = r.aiStatus === 'waiting' || r.notesStatus === 'waiting'
     if (!busy && !waiting) return

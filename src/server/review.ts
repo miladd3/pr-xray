@@ -11,7 +11,7 @@ import { languageOf, SymbolIndex, type Def } from './symbols.ts'
 import { runAgent, aiBackend, hasCli, AiOffError, ENABLE_AI } from './agent.ts'
 import { handoffDir, worktreesDir } from './paths.ts'
 import * as chat from './chat.ts'
-import { attribute, readSessions, sessionsOff, type Attribution } from './sessions.ts'
+import { attribute, readSessions, repoCheck, sessionsOff, type Attribution } from './sessions.ts'
 import type { NotesAnswer, Overview } from './chat.ts'
 import type {
   AskTarget, AskThread, ChatPrompt, ChangedFile, FileAsk, FileNotes, FileView, Review, ReviewRef,
@@ -34,8 +34,11 @@ interface State {
   aiError?: string
   notesStatus: Review['notesStatus']
   notesError?: string
-  /** What the developer asked their coding agent, and which prompt wrote which change. */
+  /** What the developer asked their coding agent, and which prompt wrote which change. Empty until askStatus is done. */
   ask: Attribution
+  /** 'pending' while the session logs are read in the background. */
+  askStatus: Review['askStatus']
+  askReady: Promise<void>
   scopeStatus: Review['scopeStatus']
   scopeError?: string
   /** Settles when the background AI passes finish (used by the static export). */
@@ -80,7 +83,11 @@ export async function openReview(ref: ReviewRef): Promise<Review> {
     states.set(key, await p)
   }
   state(key).ref = full // a PR's title or description may have changed
-  if (aiBackend() === 'chat') writeChatTask(state(key))
+  if (aiBackend() === 'chat') {
+    // The task file carries the prompts, and the chat agent reads it as soon as the link is printed.
+    await state(key).askReady
+    writeChatTask(state(key))
+  }
   return getReview(key)
 }
 
@@ -130,18 +137,24 @@ async function build(key: string, ref: ReviewRef, baseSha: string, headSha: stri
       additions: addedLines.length, deletions, ruleClass: gen ? 'boring' : rule.class, ...(gen ? { generated: true } : {}) })
     if (!gen && (n.status === 'modified' || n.status === 'renamed')) blocks.set(n.path, parseBlocks(diffs.get(n.path) ?? ''))
   }
-  const ask = await findAsk(repo, baseSha, files, blocks, diffs)
   // Chat mode: 'waiting' until the chat agent's answer is loaded (see loadChatAnswer).
   const initial = hasCli() ? 'pending' : aiBackend() === 'chat' ? 'waiting' : 'off'
-  const st: State = { key, ref, baseSha, headSha, commits, files, cfg, index, diffs, blocks, ask,
-    aiStatus: initial, notesStatus: initial, scopeStatus: ask.prompts.length ? initial : 'off', settled: Promise.resolve() }
-  if (hasCli()) st.settled = runPasses(st)
+  const st: State = { key, ref, baseSha, headSha, commits, files, cfg, index, diffs, blocks,
+    ask: { prompts: [], files: new Map() }, askStatus: sessionsOff() ? 'off' : 'pending', askReady: Promise.resolve(),
+    aiStatus: initial, notesStatus: initial, scopeStatus: 'off', settled: Promise.resolve() }
+  // The session logs can be large: read them in the background, so the page opens right away.
+  st.askReady = findAsk(repo, baseSha, headSha, files, blocks, diffs).then((ask) => {
+    st.ask = ask
+    st.askStatus = 'done'
+    st.scopeStatus = ask.prompts.length ? initial : 'off'
+  })
+  st.settled = hasCli() ? runPasses(st) : st.askReady
   if (initial === 'waiting' && db.cacheGet(notedKey(key))) st.notesStatus = 'done'
   return st
 }
 
 /** The agent sessions on this machine that wrote part of the change, matched line by line. Never fails the review. */
-async function findAsk(repo: string, baseSha: string, files: State['files'], blocks: Map<string, CodeBlock[]>,
+async function findAsk(repo: string, baseSha: string, headSha: string, files: State['files'], blocks: Map<string, CodeBlock[]>,
   diffs: Map<string, string>): Promise<Attribution> {
   const none: Attribution = { prompts: [], files: new Map() }
   if (sessionsOff()) return none
@@ -155,7 +168,8 @@ async function findAsk(repo: string, baseSha: string, files: State['files'], blo
     if (!diffFiles.length) return none
     // Sessions from a day before the change's base commit on: older ones can't have written it.
     const since = (await git.commitTime(repo, baseSha)) - 24 * 3600_000
-    return attribute(readSessions({ since, names: diffFiles.map((f) => f.path) }), repo, diffFiles)
+    const sessions = await readSessions({ repo, since, names: diffFiles.map((f) => f.path), check: repoCheck(repo, headSha) })
+    return attribute(sessions, repo, diffFiles)
   } catch (e) {
     console.error('[sessions]', e)
     return none
@@ -210,6 +224,7 @@ export function getReview(key: string, st = state(key)): Review {
     key, ref: st.ref, baseSha: st.baseSha, headSha: st.headSha, commits: st.commits, files,
     overview: ov ? { overall: ov.overall, boringSummary: ov.boringSummary } : undefined,
     prompts: st.ask.prompts,
+    askStatus: st.askStatus,
     scopeStatus: scope ? 'done' : st.scopeStatus,
     aiStatus: ov ? 'done' : st.aiStatus, aiError: st.aiError, notesStatus: st.notesStatus, notesError: st.notesError,
     ai: {
@@ -228,8 +243,8 @@ function intent(st: State): string {
 }
 
 /** The prompts that wrote part of the change, for the AI. */
-function promptList(st: State, all = false): string {
-  const asked = st.ask.prompts.filter((p) => all || p.files > 0)
+function promptList(st: State): string {
+  const asked = st.ask.prompts.filter((p) => p.files > 0)
   if (!asked.length) return ''
   return `\n\nWhat the developer asked their coding agent, in order (from its session log; the strongest sign of intent):\n${
     asked.map((p) => `${p.id}: ${p.text.slice(0, 1500).replace(/\n/g, '\n    ')}`).join('\n')}`
@@ -262,7 +277,7 @@ async function runScope(st: State) {
   try {
     const { data } = await runAgent<ScopeAnswer>({
       priority: 'background', tier: 'fast', cwd: st.ref.repo, schema: SCOPE_SCHEMA,
-      prompt: chat.scopePrompt({ prompts: promptList(st, true).trim(), files }),
+      prompt: chat.scopePrompt({ prompts: promptList(st).trim(), files }),
     })
     db.cacheSet(scopeKey(st), { files: data.files.filter((x) => st.ask.files.has(x.path)) } satisfies ScopeAnswer)
     st.scopeStatus = 'done'
@@ -275,6 +290,8 @@ async function runScope(st: State) {
 
 /** The background AI passes. Notes come second: the overview decides which files are important. */
 async function runPasses(st: State) {
+  // The prompts are part of the intent the overview and notes are written from.
+  await st.askReady
   await runOverview(st)
   await runNotes(st)
   await runScope(st)

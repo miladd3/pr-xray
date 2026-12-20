@@ -96,10 +96,36 @@ test('matches each change to the prompt that wrote it, and finds changes no sess
   assert.deepEqual(a.files.get('src/auth.ts'), { prompts: [], blocks: { B1: null }, fromAgent: 0 })
 })
 
-test('matches an edit made in another clone of the repo by its path', () => {
+test('matches an edit made in another clone of the repo by its path, once readSessions marked it as a clone', () => {
   const s = parseClaude(CLAUDE.replaceAll(REPO, '/elsewhere/shop-clone'), 's1')
-  const a = attribute([s], '/home/me/.cache/pr-xray/repos/shop', FILES)
+  const a = attribute([{ ...s, edits: s.edits.map((e) => ({ ...e, clone: true })) }], '/home/me/.cache/pr-xray/repos/shop', FILES)
   assert.equal(a.files.get('src/pay.ts')?.blocks.B1, 'P2')
+})
+
+test('never matches an edit in another repository by the end of its path', () => {
+  // Another project that happens to have a src/pay.ts with the same lines.
+  const s = parseClaude(CLAUDE.replaceAll(REPO, '/home/me/other-project'), 's1')
+  assert.deepEqual(attribute([s], REPO, FILES), { prompts: [], files: new Map() })
+})
+
+test('reads only sessions of this repository or a clone of it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pr-xray-sessions-'))
+  const clone = '/elsewhere/shop-clone'
+  const other = '/home/me/other-project'
+  for (const [name, root] of [['mine', REPO], ['clone', clone], ['other', other]]) {
+    mkdirSync(join(dir, 'claude', name), { recursive: true })
+    writeFileSync(join(dir, 'claude', name, `${name}.jsonl`), CLAUDE.replaceAll(REPO, root))
+  }
+  const asked: string[] = []
+  const check = async (d: string) => {
+    asked.push(d)
+    return d.startsWith(clone) ? 'same' as const : d.startsWith(other) ? 'other' as const : 'none' as const
+  }
+  const sessions = await readSessions({ repo: REPO, since: 0, names: ['src/pay.ts'], claudeDir: join(dir, 'claude'), codexDir: join(dir, 'none'),
+    vscodeDirs: [], copilotCliDir: join(dir, 'none'), check })
+  assert.deepEqual(sessions.map((s) => s.id).sort(), ['clone', 'mine'])
+  assert.ok(sessions.find((s) => s.id === 'clone')!.edits.every((e) => e.clone))
+  assert.ok(sessions.find((s) => s.id === 'mine')!.edits.every((e) => !e.clone))
 })
 
 test('no session wrote any of it: nothing to show', () => {
@@ -107,7 +133,7 @@ test('no session wrote any of it: nothing to show', () => {
   assert.deepEqual(a, { prompts: [], files: new Map() })
 })
 
-test('finds session logs on disk, skips ones that never mention the files, and adds subagents\' edits', () => {
+test('finds session logs on disk, skips ones that never mention the files, and adds subagents\' edits', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pr-xray-sessions-'))
   const project = join(dir, 'claude', '-work-shop')
   mkdirSync(join(project, 's1', 'subagents'), { recursive: true })
@@ -117,7 +143,7 @@ test('finds session logs on disk, skips ones that never mention the files, and a
     user('Subagent task: add a guard', '2026-12-01T10:05:30Z', { isSidechain: true }),
     tool('t9', 'Edit', { file_path: `${REPO}/src/pay.ts`, old_string: 'async function pay(card) {', new_string: 'async function pay(card) {\n  if (!card) throw new Error("no card")' }, '2026-12-01T10:05:40Z'),
   ))
-  const sessions = readSessions({ since: 0, names: ['src/pay.ts'], claudeDir: join(dir, 'claude'), codexDir: join(dir, 'codex'), vscodeDirs: [], copilotCliDir: join(dir, 'none') })
+  const sessions = await readSessions({ repo: REPO, since: 0, names: ['src/pay.ts'], claudeDir: join(dir, 'claude'), codexDir: join(dir, 'codex'), vscodeDirs: [], copilotCliDir: join(dir, 'none') })
   assert.equal(sessions.length, 1)
   const a = attribute(sessions, REPO, FILES)
   // The guard in B2 was the subagent's, working for the prompt asked at 10:05 (P3).
@@ -189,13 +215,13 @@ test('reads a Copilot event log (VS Code transcripts, Copilot CLI)', () => {
   assert.deepEqual(s.edits.map((e) => e.file), ['src/pay.ts', 'src/key.ts', 'src/old.ts'])
 })
 
-test('finds Copilot chats in a VS Code User folder', () => {
+test('finds Copilot chats in a VS Code User folder', async () => {
   const user = mkdtempSync(join(tmpdir(), 'pr-xray-vscode-'))
   const ws = join(user, 'workspaceStorage', 'abc123')
   mkdirSync(join(ws, 'chatSessions'), { recursive: true })
   writeFileSync(join(ws, 'workspace.json'), JSON.stringify({ folder: `file://${REPO}` }))
   writeFileSync(join(ws, 'chatSessions', 'v1.json'), JSON.stringify({ version: 3, sessionId: 'v1', requests: COPILOT_REQUESTS }))
   const none = join(user, 'none')
-  const sessions = readSessions({ since: 0, names: ['src/pay.ts'], claudeDir: none, codexDir: none, copilotCliDir: none, vscodeDirs: [user] })
+  const sessions = await readSessions({ repo: REPO, since: 0, names: ['src/pay.ts'], claudeDir: none, codexDir: none, copilotCliDir: none, vscodeDirs: [user] })
   assert.deepEqual(sessions.map((s) => [s.agent, s.id, s.cwd]), [['copilot', 'v1', REPO]])
 })

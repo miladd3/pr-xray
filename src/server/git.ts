@@ -25,6 +25,21 @@ export async function commitTime(repo: string, sha: string): Promise<number> {
   return Number((await git(repo, ['show', '-s', '--format=%ct', sha])).trim()) * 1000
 }
 
+/** The top folder of the git repository `dir` is in, or undefined when it isn't in one. */
+export async function toplevel(dir: string): Promise<string | undefined> {
+  try { return (await git(dir, ['rev-parse', '--show-toplevel'])).trim() || undefined } catch { return undefined }
+}
+
+/** The commits with no parent that `rev` grows from: the same in every clone of a repository. */
+export async function rootCommits(repo: string, rev = 'HEAD'): Promise<string[]> {
+  try { return (await git(repo, ['rev-list', '--max-parents=0', rev])).split('\n').map((l) => l.trim()).filter(Boolean) } catch { return [] }
+}
+
+/** The URL of the `origin` remote, or '' when there is none. */
+export async function originUrl(repo: string): Promise<string> {
+  try { return (await git(repo, ['config', '--get', 'remote.origin.url'])).trim() } catch { return '' }
+}
+
 export async function commits(repo: string, from: string, to: string) {
   const out = await git(repo, ['log', '--format=%H%x1f%s%x1f%b%x1e', `${from}..${to}`])
   return out
