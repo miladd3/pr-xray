@@ -55,6 +55,36 @@ export interface FileNotes {
   skipped: string[]
 }
 
+export type AgentName = 'claude' | 'codex' | 'copilot'
+
+/** Something the developer asked their coding agent, read from the agent's session log on this machine. */
+export interface AgentPrompt {
+  /** P1, P2, … in the order they were asked. */
+  id: string
+  agent: AgentName
+  text: string
+  /** ISO time, when the log has it. */
+  at: string
+  session: string
+  /** How many changed files it wrote part of (0: it changed nothing in this diff, e.g. a question). */
+  files: number
+}
+
+/** Where a file's changes came from, matched line by line against the agent's edits. */
+export interface FileAsk {
+  /** The prompts that wrote part of it, in order. */
+  prompts: string[]
+  /** Each change block (B1…, or B1 for a new file) → the prompt that wrote it, or null: no agent session wrote it
+   *  (written by hand, or by a shell command). */
+  blocks: Record<string, string | null>
+  /** Added lines inside a change the agent wrote that no agent edit wrote (up to 5 per change), by change block. */
+  extra?: Record<string, string[]>
+  /** Share of its changed lines that an agent session wrote, 0 to 1. */
+  fromAgent: number
+  /** The AI's check against the prompts. `asked: false`: the change does something nobody asked for. */
+  scope?: { asked: boolean; reason: string }
+}
+
 export interface ChangedFile {
   path: string
   oldPath?: string
@@ -77,6 +107,8 @@ export interface ChangedFile {
   /** How many change blocks it has (0 for new and deleted files). */
   blockCount: number
   reviewed: boolean
+  /** Missing when no agent session on this machine wrote any of the review's changes. */
+  ask?: FileAsk
 }
 
 export interface Review {
@@ -87,6 +119,12 @@ export interface Review {
   commits: { sha: string; subject: string; body: string }[]
   files: ChangedFile[]
   overview?: { overall: string; boringSummary: string }
+  /** What the developer asked their coding agent in the sessions that wrote this change. Empty: none found. */
+  prompts: AgentPrompt[]
+  /** 'pending' while the agents' session logs are read; 'off' with PR_XRAY_SESSIONS=0. */
+  askStatus: AiStatus
+  /** The AI's check of each file against the prompts. 'off' when there are no prompts or no AI CLI. */
+  scopeStatus: AiStatus
   /** 'pending' while the AI overview pass is running; 'off' when no AI CLI is logged in. */
   aiStatus: AiStatus
   aiError?: string

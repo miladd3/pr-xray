@@ -5,6 +5,7 @@ import { useReview, useFileView } from '@/composables/useReview'
 import { useAsk } from '@/composables/useAsk'
 import { useExplain } from '@/composables/useExplain'
 import ReviewHeader from '@/components/ReviewHeader.vue'
+import AgentPrompts from '@/components/AgentPrompts.vue'
 import FileList from '@/components/FileList.vue'
 import FileHeader from '@/components/FileHeader.vue'
 import AskPanel from '@/components/AskPanel.vue'
@@ -109,6 +110,7 @@ function toggleClass() {
         :checking="checking"
         @retry="retryAi"
       />
+      <AgentPrompts v-if="review.prompts?.length" :review="review" @select="select" />
 
       <div class="review-view-mobilebar">
         <button class="review-view-mobilebar-files" type="button" @click="drawerOpen = true">
@@ -157,6 +159,7 @@ function toggleClass() {
             :busy="explainBusy"
             :error="explainError"
             :unavailable="aiBlocked"
+            :prompts="review.prompts"
             @explain="(kind) => explain.explain(kind, selected!, { chat: chatMode })"
             @reveal="(line) => codeView?.revealLine(line)"
             @ask="ask.focus({ file: selected.path, symbol: '' })"
@@ -172,6 +175,8 @@ function toggleClass() {
             :file="fileView.view.value"
             :notes="shownFile?.notes"
             :pending="writing.notes"
+            :file-ask="shownFile?.ask"
+            :prompts="review.prompts"
             @ask="(blocks, title) => ask.focus({ file: fileView.view.value!.path, symbol: title, blocks })"
           />
         </main>

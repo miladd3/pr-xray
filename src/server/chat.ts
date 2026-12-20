@@ -95,6 +95,32 @@ ${a.diff}
 Return:
 ${OVERVIEW_RULES}`
 
+const SCOPE_RULES = `- scope: one entry { path, asked, reason } for EVERY file listed below, checked against the prompts under
+  "What the developer asked their coding agent" in the Intent. asked: false only when the file's change does something
+  none of the prompts asked for, and that isn't needed to do what was asked (tests, imports, types, docs and config the
+  asked-for change needs count as asked; when unsure: true). reason: one short sentence. For asked: false, say what it does
+  that wasn't asked, e.g. "Changes the login timeout from 30 to 5 minutes; no prompt asked for that." For asked: true,
+  name the prompt, e.g. "P2: the retry it asked for."`
+
+/** Check each file against what the developer asked their coding agent: did it do something nobody asked for? */
+export function scopePrompt(a: { prompts: string; files: { path: string; status: string; by: string[]; summary?: string; diff?: string }[] }): string {
+  return `You help a human review a change their coding agent wrote. Compare each changed file with what they asked for.
+${SOURCE_NOTE}
+
+${a.prompts}
+
+For EVERY file below return { path, asked, reason }:
+- asked: false only when the file's change does something none of the prompts asked for, and that isn't needed to do
+  what was asked. Tests, imports, types, docs and config that the asked-for change needs count as asked. When unsure: true.
+- reason: one short sentence in plain words. For asked: false, say what it does that wasn't asked, e.g. "Changes the
+  login timeout from 30 to 5 minutes; no prompt asked for that." For asked: true, name the prompt, e.g. "P2: the retry it asked for."
+- "Written by" names the prompts whose edits wrote the file's lines. "none" means no agent edit matched: someone wrote
+  it by hand or with a shell command. Judge it the same way.
+
+${a.files.map((f) => `File ${f.path} (${f.status}). Written by: ${f.by.join(', ') || 'none'}.${f.summary ? ` Summary: ${f.summary}` : ''}\n${
+    f.diff ? fence(f.diff) : '(diff left out: too long)'}`).join('\n\n')}`
+}
+
 /** Ask for notes on edited files, or (`isNew`) the key behaviors of one new file. For an AI CLI, or to paste into a chat. */
 export function notesPrompt(a: { intent: string; diffs: { path: string; diff: string }[]; isNew?: boolean; forChat?: { sha: string; checkout?: string } }): string {
   const shape = { notes: [{ file: '<path>', blocks: a.isNew ? [] : ['B1'], title: '<title>', text: '<why>', evidence: '<one line of code>', unsure: false }],
@@ -119,6 +145,8 @@ export function taskMarkdown(t: {
   /** With the blocks of edited files numbered. */
   diff: string
   diffCut: boolean
+  /** Files to check against what the developer asked their coding agent, with the prompts that wrote each. */
+  scope?: { path: string; by: string[] }[]
 }): string {
   // Placeholders, not this change's names, so the example can't be copied as an answer.
   const note = { title: '<max 8 words>', text: '<why, as short as possible>', evidence: '<one line copied from the code>', unsure: false }
@@ -128,6 +156,7 @@ export function taskMarkdown(t: {
     files: [{ path: '<changed file path>', summary: '<max 12 words>', risky: false, reason: '', why: '<2-4 simple sentences>', points: [note] }],
     notes: [{ file: '<path of an edited important file>', blocks: ['B1'], ...note }],
     skipped: [{ file: '<path>', blocks: ['B2'] }],
+    ...(t.scope?.length ? { scope: [{ path: '<changed file path>', asked: true, reason: '<one short sentence>' }] } : {}),
   }
   return `# pr-xray task: explain ${t.title}
 
@@ -155,7 +184,10 @@ First decide which files are important: those with rule "important", and those y
 ${OVERVIEW_RULES}
 - notes and skipped: only for important files that already existed (edited or renamed). Files that are new or deleted get none.
 ${NOTES_RULES}
-
+${t.scope?.length ? `${SCOPE_RULES}
+  Files to check, with the prompts whose edits wrote them ("none": by hand, or by a shell command):
+${t.scope.map((f) => `  - ${f.path}: ${f.by.join(', ') || 'none'}`).join('\n')}
+` : ''}
 Be short and concrete, plain words. Judge from the diff below; you may also read the repository.
 Don't edit any file except the answer file. ${SOURCE_NOTE}
 
@@ -212,7 +244,8 @@ function readNotes(raw: any, problems: string[]): NotesAnswer {
 
 /** Check the chat agent's answer against what the task asked for. Throws AnswerError with what to fix.
  *  `edited`: files whose blocks can have notes, and whether a rule makes them important. */
-export function validateAnswer(text: string, expect: { files: string[]; edited: { path: string; important: boolean }[] }): { overview: Overview } & NotesAnswer {
+export function validateAnswer(text: string, expect: { files: string[]; edited: { path: string; important: boolean }[]; scope?: string[] }):
+  { overview: Overview; scope?: { path: string; asked: boolean; reason: string }[] } & NotesAnswer {
   let raw: any
   try {
     raw = JSON.parse(text.replace(/^\uFEFF/, '').trim().replace(/^```(?:json)?\s*|\s*```$/g, ''))
@@ -246,8 +279,24 @@ export function validateAnswer(text: string, expect: { files: string[]; edited: 
   const { notes, skipped } = readNotes(raw, problems)
   const wanted = expect.edited.filter((e) => e.important || files.some((f) => f.path === e.path && f.risky)).map((e) => e.path)
   if (!problems.length && wanted.length && !notes.length && !skipped.length) problems.push(`"notes" is empty. Explain the numbered blocks of: ${sample(wanted)}`)
+  let scope: { path: string; asked: boolean; reason: string }[] | undefined
+  if (expect.scope?.length) {
+    if (!Array.isArray(raw.scope)) problems.push('"scope" must be an array with one { path, asked, reason } for each file the task lists under scope')
+    else {
+      scope = []
+      const bad: string[] = []
+      for (const [i, x] of raw.scope.entries()) {
+        if (!x || !isStr(x.path) || typeof x.asked !== 'boolean' || !isStr(x.reason)) { bad.push(`scope[${i}]`); continue }
+        const path = cleanPath(x.path)
+        if (expect.scope.includes(path)) scope.push({ path, asked: x.asked, reason: x.reason.trim() })
+      }
+      if (bad.length) problems.push(`${sample(bad)} must each have path (string), asked (true or false) and reason (string)`)
+      const missing = expect.scope.filter((p) => !scope!.some((x) => x.path === p))
+      if (missing.length && !bad.length) problems.push(`"scope" has no entry for: ${sample(missing)}`)
+    }
+  }
   if (problems.length) throw new AnswerError(problems.join('; '))
-  return { overview: { overall: raw.overall.trim(), boringSummary: raw.boringSummary.trim(), files }, notes, skipped }
+  return { overview: { overall: raw.overall.trim(), boringSummary: raw.boringSummary.trim(), files }, notes, skipped, ...(scope ? { scope } : {}) }
 }
 
 /** Every JSON value in a pasted answer, with or without chat text around it. */

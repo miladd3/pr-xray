@@ -74,6 +74,7 @@ AI agents now write a lot of the pull requests. Reviewing them is the slow part.
 - **Important vs boring.** An AI check raises a file to important when it touches money, auth, data or a public API; everything else starts boring. Optional rules in a `factory.yaml` can pin paths you're sure about. Important files are shown in full, and you tick each one off as reviewed. Boring files collapse into a one-line summary.
 - **Why this file?** Above the code, every file says in simple words why it was created or changed, and what would be missing without it. An important new file also lists the behaviors worth knowing, such as limits and edge cases. Click one to jump to its line.
 - **Why this change?** Point at a change in an important file and a card says why it was made: the edge case it handles, the bug it avoids, with an example when that helps. Each explanation quotes a line of code, and pr-xray checks that the line is really there. If it isn't, or the AI wasn't sure, the card says *Likely*. For boring files, click *Explain changes*.
+- **What you asked vs what you got.** If Claude Code, Codex or GitHub Copilot (VS Code chat, or the Copilot CLI) wrote the change on your machine, pr-xray reads their session logs and shows the prompt behind every file and change. It flags files that do something no prompt asked for, changes no agent session wrote, and hand-written lines hidden inside the agent's changes. The match is line by line, with no AI; the "not asked for" check uses your AI CLI, or in chat mode your AI chat writes it with the summaries. Copilot's chat format isn't documented, so if your VS Code keeps its data somewhere unusual, point `PR_XRAY_VSCODE_USER` at its `User` folder. Logs stay on your machine, but a `--static` export includes the prompts. Turn it off with `PR_XRAY_SESSIONS=0`.
 - **Ask about a change or a file.** The question goes out with the code, the functions around it, who calls them, and the diff. Answers are saved as review notes.
 
 ## Why not just the GitHub diff or an AI review bot?
@@ -86,7 +87,7 @@ AI agents now write a lot of the pull requests. Reviewing them is the slow part.
 
 pr-xray works from Copilot's chat sidebar in agent mode, with nothing else installed. When it finds no `claude` or `codex` CLI, it runs in **chat mode**:
 
-- **Summaries, importance and explanations** come from Copilot. pr-xray prints a task file, Copilot reads the diff and writes the answer, and the open page fills in by itself.
+- **Summaries, importance and explanations** come from Copilot. If Copilot wrote the change, it also checks each file against the prompts you gave it, and the page shows which prompt wrote what. pr-xray prints a task file, Copilot reads the diff and writes the answer, and the open page fills in by itself.
 - **Ask** turns your question into a prompt with the code and diff. Click *Get prompt*, paste it into the Copilot chat, then paste the answer back. Answers are saved as review notes.
 
 Install the skill into `~/.copilot/skills/pr-xray` (or the repo's `.github/skills/pr-xray`), then in agent mode ask *"review PR https://github.com/acme/shop/pull/42"*. Chat mode works with any AI chat, not only Copilot. Force it with `PR_XRAY_AI=chat`.
