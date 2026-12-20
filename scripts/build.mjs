@@ -11,7 +11,7 @@ rmSync(new URL(`../${OUT}`, import.meta.url), { recursive: true, force: true })
 await viteBuild({ configFile: new URL('../web/vite.config.ts', import.meta.url).pathname, logLevel: 'warn' })
 
 await build({
-  entryPoints: ['src/cli.ts'],
+  entryPoints: ['src/cli/main.ts'],
   outfile: `${OUT}/pr-xray.mjs`,
   bundle: true,
   platform: 'node',

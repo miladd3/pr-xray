@@ -1,35 +1,18 @@
-// HTTP API + static UI. node:http only.
+// The HTTP server: the API routes (routes.ts) and the built UI. node:http only.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { existsSync, statSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
-import * as review from './review.ts'
-import * as db from './store.ts'
-import { AiOffError } from './agent.ts'
+import { ensureOpen } from '../review/state.ts'
+import { AiOffError } from '../ai/runner.ts'
 
 type Handler = (p: Record<string, string>, q: URLSearchParams, body: any) => unknown
+
 const routes: [string, RegExp, Handler][] = []
-function route(method: string, path: string, h: Handler) {
+
+/** Add an API route. `:name` in the path is a parameter. */
+export function route(method: string, path: string, h: Handler) {
   routes.push([method, new RegExp('^' + path.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), h])
-}
-
-export interface ServerInfo { name: string; version: string; pid: number }
-
-export function defineRoutes(info: ServerInfo) {
-  route('GET', '/api/health', () => info)
-  route('POST', '/api/reviews', (_, __, b) => review.openReview(b))
-  route('GET', '/api/reviews/:key', (p) => review.getReview(p.key))
-  route('GET', '/api/reviews/:key/file', (p, q) => review.fileView(p.key, q.get('path') ?? ''))
-  route('PATCH', '/api/reviews/:key/files', (p, _, b) => review.setFile(p.key, b.path, b))
-  route('POST', '/api/reviews/:key/retry', (p) => review.retryAi(p.key))
-  route('GET', '/api/reviews/:key/threads', (p) => review.listThreads(p.key))
-  route('POST', '/api/reviews/:key/ask', (p, _, b) => review.ask(p.key, b))
-  route('POST', '/api/reviews/:key/ask-prompt', (p, _, b) => review.askPrompt(p.key, b))
-  route('POST', '/api/reviews/:key/why', (p, _, b) => review.why(p.key, String(b.path ?? ''), b.answer))
-  route('POST', '/api/reviews/:key/why-prompt', (p, _, b) => review.whyPrompt(p.key, String(b.path ?? '')))
-  route('POST', '/api/reviews/:key/notes', (p, _, b) => review.explain(p.key, String(b.path ?? ''), b.answer))
-  route('POST', '/api/reviews/:key/notes-prompt', (p, _, b) => review.explainPrompt(p.key, String(b.path ?? '')))
-  route('POST', '/api/reviews/:key/chat-answer', (p, _, b) => review.loadChatAnswer(p.key, typeof b.text === 'string' ? { text: b.text, from: String(b.from ?? 'answer') } : undefined))
 }
 
 async function readBody(req: IncomingMessage): Promise<any> {
@@ -64,6 +47,7 @@ async function serveStatic(dist: string, path: string, res: ServerResponse) {
 }
 
 let lastRequest = Date.now()
+
 /** How long since the page last asked this server anything. */
 export const idleMs = () => Date.now() - lastRequest
 
@@ -87,7 +71,7 @@ export function listen(opts: { host: string; port: number; dist: string }): Prom
       const m = req.method === method && url.pathname.match(re)
       if (!m) continue
       try {
-        if (m.groups?.key) await review.ensureOpen(m.groups.key)
+        if (m.groups?.key) await ensureOpen(m.groups.key)
         return send(res, 200, await h(m.groups ?? {}, url.searchParams, await readBody(req)))
       } catch (e) {
         const err = e as Error & { status?: number }

@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, rmSync, statSync, truncateSync } from 'node:fs'
 import { join } from 'node:path'
-import { cacheDir, handoffDir, logFile, reposDir, worktreesDir } from './server/paths.ts'
+import { cacheDir, handoffDir, logFile, reposDir, worktreesDir } from '../store/paths.ts'
 
 const git = (repo: string, args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 
@@ -34,7 +34,7 @@ function cleanRepo(repo: string): number {
 /** Returns one line per thing removed. `all`: everything, saved notes included. */
 export async function clean(opts: { all: boolean; days: number; extraRepo?: string }): Promise<string[]> {
   const out: string[] = []
-  const store = await import('./server/store.ts')
+  const store = await import('../store/store.ts')
   const repos = new Set(store.knownRepos())
   if (opts.extraRepo) repos.add(opts.extraRepo)
   let refs = 0

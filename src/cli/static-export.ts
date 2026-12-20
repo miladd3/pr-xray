@@ -2,8 +2,9 @@
 // The UI reads the baked responses instead of calling the server; Ask and review marks are disabled.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import * as review from './server/review.ts'
-import type { ReviewRef } from './shared/types.ts'
+import * as review from '../review/state.ts'
+import { fileView } from '../review/file-view.ts'
+import type { ReviewRef } from '../shared/types.ts'
 
 const MIME: Record<string, string> = { woff2: 'font/woff2', woff: 'font/woff', svg: 'image/svg+xml', png: 'image/png' }
 
@@ -36,7 +37,7 @@ export async function writeStatic(ref: ReviewRef, dist: string, out: string, pro
   responses[`/reviews/${k}`] = { ...r, readOnly: true }
   responses[`/reviews/${k}/threads`] = review.listThreads(k)
   for (const f of r.files) {
-    responses[`/reviews/${k}/file?${new URLSearchParams({ path: f.path })}`] = await review.fileView(k, f.path)
+    responses[`/reviews/${k}/file?${new URLSearchParams({ path: f.path })}`] = await fileView(k, f.path)
   }
   const payload = JSON.stringify({ key: k, responses }).replace(/</g, '\\u003c')
   const html = inlineUi(dist).replace('<head>', `<head>\n<script>window.__PR_XRAY_STATIC__=${payload}</script>`)

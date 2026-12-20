@@ -5,14 +5,14 @@ import { useReview, useFileView } from '@/composables/useReview'
 import { useAsk } from '@/composables/useAsk'
 import { useExplain } from '@/composables/useExplain'
 import ReviewHeader from '@/components/ReviewHeader.vue'
-import AgentPrompts from '@/components/AgentPrompts.vue'
-import FileList from '@/components/FileList.vue'
-import FileHeader from '@/components/FileHeader.vue'
-import AskPanel from '@/components/AskPanel.vue'
-import CodeView from '@/components/CodeView.vue'
-import FileWhy from '@/components/FileWhy.vue'
-import BaseModal from '@/components/BaseModal.vue'
-import ChatHandoff from '@/components/ChatHandoff.vue'
+import AgentPrompts from '@/components/ask/AgentPrompts.vue'
+import FileList from '@/components/file/FileList.vue'
+import FileHeader from '@/components/file/FileHeader.vue'
+import AskPanel from '@/components/ask/AskPanel.vue'
+import CodeView from '@/components/file/CodeView.vue'
+import FileWhy from '@/components/file/FileWhy.vue'
+import BaseModal from '@/components/base/BaseModal.vue'
+import LegacyHandoff from '@/components/legacy-handoff/LegacyHandoff.vue'
 import { READ_ONLY_MESSAGE } from '@/lib/http'
 import { whyTitle } from '@/lib/why'
 
@@ -208,7 +208,7 @@ function toggleClass() {
         :title="explain.handoff.value ? `${whyTitle(explain.handoff.value.file)}: ask your AI chat` : ''"
         @close="explain.cancel"
       >
-        <ChatHandoff
+        <LegacyHandoff
           v-if="explain.handoff.value"
           :key="explain.handoff.value.prompt"
           :prompt="explain.handoff.value.prompt"

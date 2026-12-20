@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import ClassBadge from './ClassBadge.vue'
+import ClassBadge from '@/components/base/ClassBadge.vue'
 import type { ChangedFile } from '@shared/types'
 
 defineProps<{

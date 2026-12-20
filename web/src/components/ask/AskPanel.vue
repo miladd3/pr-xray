@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import BaseButton from './BaseButton.vue'
-import BaseNotice from './BaseNotice.vue'
-import ChatHandoff from './ChatHandoff.vue'
+import BaseButton from '@/components/base/BaseButton.vue'
+import BaseNotice from '@/components/base/BaseNotice.vue'
+import LegacyHandoff from '@/components/legacy-handoff/LegacyHandoff.vue'
 import { renderMarkdown } from '@/lib/markdown'
 import type { AskTarget, AskThread } from '@shared/types'
 
@@ -101,7 +101,7 @@ watch(() => [props.thread?.messages.length, props.pendingQuestion], async () => 
           >{{ pendingQuestion }}</p>
           <template v-if="handoff">
             <p class="ask-panel-question">{{ handoff.question }}</p>
-            <ChatHandoff
+            <LegacyHandoff
               :key="handoff.prompt"
               :prompt="handoff.prompt"
               answer-hint="answer"

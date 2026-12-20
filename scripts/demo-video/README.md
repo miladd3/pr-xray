@@ -90,7 +90,7 @@ Don't commit unless the user asks.
 - **Renamed class or button:** find the new name in `web/src/components/` and update the selector.
 - **Measure when you need it.** Call `R(q(...))` inside the `at` that uses it, after the element exists.
 - **New feature:** add a start time to `T`, shift the later scenes and `DUR`, then add its `at` steps, a caption and a row in the table above.
-- **Changed API routes:** `record.mjs` answers `/threads` and `/ask` from saved answers. Keep it in line with `src/server/http.ts`.
+- **Changed API routes:** `record.mjs` answers `/threads` and `/ask` from saved answers. Keep it in line with `src/server/routes.ts`.
 
 To change the questions, edit `QUESTION` in `record.mjs` **and** the typed text in `stage.js` so they match, then run with `--fresh`.
 

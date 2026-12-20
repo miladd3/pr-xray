@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { taskMarkdown, validateAnswer } from '../src/server/chat.ts'
+import { taskMarkdown } from '../src/legacy-handoff/task-file.ts'
+import { validateAnswer } from '../src/legacy-handoff/answers.ts'
 
 const answer = (extra: object = {}) => JSON.stringify({
   overall: 'Retries payments.', boringSummary: '',

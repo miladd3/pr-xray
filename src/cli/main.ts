@@ -1,27 +1,23 @@
 // pr-xray CLI: resolve what to review, start (or reuse) the local server, print the URL, open the browser.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { repoRoot, resolveTarget, resolveUncommitted, UserError } from './target.ts'
-import { cacheDir, logFile, NAME, serverFile } from './server/paths.ts'
-import type { Review, ReviewRef } from './shared/types.ts'
+import { cacheDir, logFile, NAME } from '../store/paths.ts'
+import { CLEAN_DAYS, DEFAULT_PORT, DIST, HOST, IDLE_MINUTES, VERSION } from './config.ts'
+import { plural, say } from './output.ts'
+import { api, runningServer, serve, serverModules, stopServer } from './server-process.ts'
+import { chatTaskLine, loadAnswer } from '../legacy-handoff/load-command.ts'
+import type { Review, ReviewRef } from '../shared/types.ts'
 
-declare const __VERSION__: string
-const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : '0.0.0-dev'
-const HERE = dirname(fileURLToPath(import.meta.url))
-const DIST = resolve(HERE, process.env.PR_XRAY_WEB ?? 'web')
 /** How to run this same build again: `node <absolute path of this file>`. */
 const SELF = `node ${JSON.stringify(fileURLToPath(import.meta.url))}`
+
 /** Changes with every rebuild of this file, even without a version bump, so a server running older code is replaced. */
 const BUILD = createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex').slice(0, 12)
-const DEFAULT_PORT = 4317
-/** A background server stops after this long without a request from the page (PR_XRAY_IDLE_MINUTES, 0 = never). */
-const IDLE_MINUTES = Number(process.env.PR_XRAY_IDLE_MINUTES ?? 120)
-const CLEAN_DAYS = 30
-const HOST = '127.0.0.1'
 
 const HELP = `${NAME} ${VERSION} — review a pull request or branch locally, with AI help from your own logged-in CLI.
 
@@ -52,57 +48,6 @@ AI: uses \`claude\` if logged in, else \`codex\` if logged in, else your own AI 
 Copilot in VS Code): pr-xray prints a task file for the chat agent to fill with summaries and notes, and the
 page's Ask and Explain give you prompts to paste into your chat. PR_XRAY_AI=claude|codex|chat|none forces one.
 Data and worktrees live in ${cacheDir}. The server listens on ${HOST} only.`
-
-const say = (msg: string) => console.log(`${NAME}: ${msg}`)
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-
-interface ServerFile { pid: number; port: number; url: string; version: string; build?: string }
-
-function readServerFile(): ServerFile | undefined {
-  try {
-    return JSON.parse(readFileSync(serverFile, 'utf8')) as ServerFile
-  } catch {
-    return undefined
-  }
-}
-
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function api<T>(base: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(base + path, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(body === undefined ? 2000 : 120000),
-  })
-  const data = (await res.json()) as any
-  if (!res.ok) throw new UserError(data?.error ?? `server returned ${res.status}`)
-  return data as T
-}
-
-/** A pr-xray server already running from this cache dir, if it answers. */
-async function runningServer(): Promise<ServerFile | undefined> {
-  const s = readServerFile()
-  if (!s || !alive(s.pid)) return undefined
-  try {
-    const h = await api<{ name: string; pid: number }>(s.url, '/api/health')
-    return h.name === NAME && h.pid === s.pid ? s : undefined
-  } catch {
-    return undefined
-  }
-}
-
-async function stopServer(s: ServerFile) {
-  try { process.kill(s.pid, 'SIGTERM') } catch { /* already gone */ }
-  for (let i = 0; i < 50 && alive(s.pid); i++) await new Promise((r) => setTimeout(r, 100))
-}
 
 function openBrowser(url: string) {
   const custom = process.env.BROWSER
@@ -149,108 +94,11 @@ function announce(r: Ready, how: string, open: boolean, ref?: ReviewRef) {
   if (open) openBrowser(r.url)
 }
 
-/** The server-side modules, loaded only when needed so --help and stop stay fast. */
-async function serverModules() {
-  const [agent, review, store] = await Promise.all([import('./server/agent.ts'), import('./server/review.ts'), import('./server/store.ts')])
-  /** Remove this process's worktrees and write the store, before exiting. */
-  const tidy = () => {
-    review.cleanupWorktrees()
-    store.flush()
-  }
-  return { detectBackend: agent.detectBackend, review, store, tidy }
-}
-
-/** Run the server in this process until SIGINT/SIGTERM. Resolves once it listens and the review is open. */
-async function serve(ref: ReviewRef, opts: { port?: number; detached: boolean }): Promise<Ready> {
-  const { detectBackend, review, tidy } = await serverModules()
-  const { defineRoutes, idleMs, listen } = await import('./server/http.ts')
-
-  let cleaned = false
-  const cleanup = () => {
-    if (cleaned) return
-    cleaned = true
-    tidy()
-    if (readServerFile()?.pid === process.pid) rmSync(serverFile, { force: true })
-  }
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { cleanup(); process.exit(0) })
-  process.on('exit', cleanup)
-  if (opts.detached && IDLE_MINUTES > 0) {
-    // Nobody stops a background server by hand reliably: stop once the page has been quiet for a while.
-    // Links keep working: the next pr-xray run reopens any saved review.
-    setInterval(() => {
-      if (idleMs() < IDLE_MINUTES * 60_000) return
-      console.log(`[${new Date().toISOString()}] stopping after ${IDLE_MINUTES} idle minutes`)
-      cleanup()
-      process.exit(0)
-    }, 60_000).unref()
-  }
-  if (!opts.detached) {
-    // A wrapper (npx, an agent's shell) may not forward SIGTERM to us. If our parent goes away, we were orphaned: clean up and stop too.
-    const parent = process.ppid
-    setInterval(() => {
-      if (process.ppid !== parent) { cleanup(); process.exit(0) }
-    }, 1000).unref()
-  }
-
-  await detectBackend()
-  defineRoutes({ name: NAME, version: VERSION, pid: process.pid })
-  let bound: { port: number } | undefined
-  const first = opts.port ?? DEFAULT_PORT
-  for (let p = first; p < first + (opts.port ? 1 : 20); p++) {
-    try {
-      bound = await listen({ host: HOST, port: p, dist: DIST })
-      break
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e
-    }
-  }
-  if (!bound) throw new UserError(opts.port ? `port ${opts.port} is in use. Pick another with --port.` : `no free port from ${first} to ${first + 19}.`)
-  const base = `http://${HOST}:${bound.port}`
-  mkdirSync(cacheDir, { recursive: true })
-  writeFileSync(serverFile, JSON.stringify({ pid: process.pid, port: bound.port, url: base, version: VERSION, build: BUILD } satisfies ServerFile))
-
-  return ready(await review.openReview(ref), base)
-}
-
 function aiLine(r: Review) {
   const b = r.ai.backend
   if (b === 'none') return 'AI: off (PR_XRAY_AI=none). The diff and code view work.'
   if (b === 'chat') return 'AI: your AI chat (no logged-in claude or codex CLI found). Ask and Explain in the page give you prompts to paste into it.'
   return `AI: ${b} (your own logged-in CLI)`
-}
-
-/** Chat mode: where the chat agent's task is, while the summaries and notes are missing. */
-function chatTaskLine(r: Review) {
-  return r.ai.task ? `chat task: ${r.ai.task} (AI chat agent: read it, write the answer file it names, then run the command it gives)` : undefined
-}
-
-/** Load the chat agent's answer: into the running server, or straight into the store when none runs. */
-async function loadAnswer(key: string, file?: string) {
-  let given: { text: string; from: string } | undefined
-  if (file) {
-    const from = resolve(file)
-    try { given = { text: readFileSync(from, 'utf8'), from } } catch { throw new UserError(`can't read ${from}`) }
-  }
-  const s = await runningServer()
-  let out: { files: number; notes: number; important: number }
-  if (s) out = await api(s.url, `/api/reviews/${encodeURIComponent(key)}/chat-answer`, given ?? {})
-  else {
-    process.env.PR_XRAY_QUIET = '1'
-    const { detectBackend, review, store, tidy } = await serverModules()
-    if (!store.getRef(key)) throw new UserError(`no review with key ${key}. Start the review first, then load the answer.`)
-    if (!process.env.PR_XRAY_AI) process.env.PR_XRAY_AI = 'chat'
-    await detectBackend()
-    try {
-      await review.ensureOpen(key)
-      out = review.loadChatAnswer(key, given)
-    } catch (e) {
-      throw new UserError((e as Error).message)
-    } finally {
-      tidy()
-    }
-  }
-  say(`loaded summaries for ${plural(out.files, 'file')} and ${plural(out.notes, 'note')} on the changes; ${plural(out.important, 'file')} ${out.important === 1 ? 'is' : 'are'} important.`)
-  say(s ? 'the open page updates by itself.' : 'no server is running; start the review again to see them.')
 }
 
 async function main() {
@@ -289,8 +137,8 @@ async function main() {
   if (v.__serve) {
     const { ref, port } = JSON.parse(v.__serve) as { ref: ReviewRef; port?: number }
     try {
-      const s = await serve(ref, { port, detached: true })
-      process.send?.({ ok: true, ...s })
+      const s = await serve(ref, { port, detached: true, build: BUILD })
+      process.send?.({ ok: true, ...ready(s.review, s.base) })
     } catch (e) {
       process.send?.({ ok: false, error: (e as Error).message })
       process.exit(1)
@@ -341,7 +189,7 @@ async function main() {
     const out = resolve(v.static)
     process.env.PR_XRAY_QUIET = '1'
     const { detectBackend, tidy } = await serverModules()
-    const { writeStatic } = await import('./static.ts')
+    const { writeStatic } = await import('./static-export.ts')
     const backend = await detectBackend()
     if (backend === 'none') say('AI: off, so the file has no summaries or notes.')
     if (backend === 'chat') say('AI: your AI chat. The file has the summaries and notes only if your chat already wrote them (see the chat task of a live review).')
@@ -386,7 +234,8 @@ async function main() {
     process.exit(0)
   }
 
-  announce(await serve(ref, { port, detached: false }), 'serving only on this machine. Press Ctrl+C to stop.', open, ref)
+  const s = await serve(ref, { port, detached: false, build: BUILD })
+  announce(ready(s.review, s.base), 'serving only on this machine. Press Ctrl+C to stop.', open, ref)
 }
 
 main().catch((e) => {
