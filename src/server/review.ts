@@ -11,9 +11,10 @@ import { languageOf, SymbolIndex, type Def } from './symbols.ts'
 import { runAgent, aiBackend, hasCli, AiOffError, ENABLE_AI } from './agent.ts'
 import { handoffDir, worktreesDir } from './paths.ts'
 import * as chat from './chat.ts'
+import { attribute, readSessions, sessionsOff, type Attribution } from './sessions.ts'
 import type { NotesAnswer, Overview } from './chat.ts'
 import type {
-  AskTarget, AskThread, ChatPrompt, ChangedFile, FileNotes, FileView, Review, ReviewRef,
+  AskTarget, AskThread, ChatPrompt, ChangedFile, FileAsk, FileNotes, FileView, Review, ReviewRef,
 } from '../shared/types.ts'
 
 interface State {
@@ -33,6 +34,10 @@ interface State {
   aiError?: string
   notesStatus: Review['notesStatus']
   notesError?: string
+  /** What the developer asked their coding agent, and which prompt wrote which change. */
+  ask: Attribution
+  scopeStatus: Review['scopeStatus']
+  scopeError?: string
   /** Settles when the background AI passes finish (used by the static export). */
   settled: Promise<unknown>
 }
@@ -55,6 +60,7 @@ const OVERVIEW_SCHEMA = object({
   files: { type: 'array', items: object({ path: STR, summary: STR, risky: BOOL, reason: STR, why: STR,
     points: { type: 'array', items: object(EXPLAINED) } }) },
 })
+const SCOPE_SCHEMA = listOf('files', object({ path: STR, asked: BOOL, reason: STR }))
 const NOTES_SCHEMA = object({
   notes: { type: 'array', items: object({ file: STR, blocks: LIST, ...EXPLAINED }) },
   skipped: { type: 'array', items: object({ file: STR, blocks: LIST }) },
@@ -124,13 +130,36 @@ async function build(key: string, ref: ReviewRef, baseSha: string, headSha: stri
       additions: addedLines.length, deletions, ruleClass: gen ? 'boring' : rule.class, ...(gen ? { generated: true } : {}) })
     if (!gen && (n.status === 'modified' || n.status === 'renamed')) blocks.set(n.path, parseBlocks(diffs.get(n.path) ?? ''))
   }
+  const ask = await findAsk(repo, baseSha, files, blocks, diffs)
   // Chat mode: 'waiting' until the chat agent's answer is loaded (see loadChatAnswer).
   const initial = hasCli() ? 'pending' : aiBackend() === 'chat' ? 'waiting' : 'off'
-  const st: State = { key, ref, baseSha, headSha, commits, files, cfg, index, diffs, blocks,
-    aiStatus: initial, notesStatus: initial, settled: Promise.resolve() }
+  const st: State = { key, ref, baseSha, headSha, commits, files, cfg, index, diffs, blocks, ask,
+    aiStatus: initial, notesStatus: initial, scopeStatus: ask.prompts.length ? initial : 'off', settled: Promise.resolve() }
   if (hasCli()) st.settled = runPasses(st)
   if (initial === 'waiting' && db.cacheGet(notedKey(key))) st.notesStatus = 'done'
   return st
+}
+
+/** The agent sessions on this machine that wrote part of the change, matched line by line. Never fails the review. */
+async function findAsk(repo: string, baseSha: string, files: State['files'], blocks: Map<string, CodeBlock[]>,
+  diffs: Map<string, string>): Promise<Attribution> {
+  const none: Attribution = { prompts: [], files: new Map() }
+  if (sessionsOff()) return none
+  try {
+    const diffFiles = files.filter((f) => !f.generated).map((f) => ({
+      path: f.path, status: f.status,
+      // A new or deleted file is one change.
+      blocks: blocks.get(f.path) ?? [parseBlocks(diffs.get(f.path) ?? '').reduce((all, b) => ({ ...all, added: [...all.added, ...b.added], removed: [...all.removed, ...b.removed] }),
+        { id: 'B1', added: [] as string[], removed: [] as string[] })],
+    }))
+    if (!diffFiles.length) return none
+    // Sessions from a day before the change's base commit on: older ones can't have written it.
+    const since = (await git.commitTime(repo, baseSha)) - 24 * 3600_000
+    return attribute(readSessions({ since, names: diffFiles.map((f) => f.path) }), repo, diffFiles)
+  } catch (e) {
+    console.error('[sessions]', e)
+    return none
+  }
 }
 
 /** The diff of each file in `paths`. */
@@ -158,6 +187,7 @@ function state(key: string): State {
 export function getReview(key: string, st = state(key)): Review {
   const ov = db.cacheGet<Overview>(`overview:${key}`)
   const fs = db.fileStates(key)
+  const scope = db.cacheGet<ScopeAnswer>(scopeKey(st))
   const files: ChangedFile[] = st.files.map((f) => {
     const ai = ov?.files.find((x) => x.path === f.path)
     let cls = f.ruleClass
@@ -173,11 +203,14 @@ export function getReview(key: string, st = state(key)): Review {
     }
     return { ...f, class: cls, classSource: source, aiReason: ai?.risky && !f.generated ? ai.reason : undefined,
       summary: ai?.summary, why: ai?.why || db.cacheGet<string>(whyKey(key, f.path)),
-      notes: fileNotes(st, f.path), blockCount: st.blocks.get(f.path)?.length ?? 0, reviewed: s?.reviewed ?? false }
+      notes: fileNotes(st, f.path), blockCount: st.blocks.get(f.path)?.length ?? 0, reviewed: s?.reviewed ?? false,
+      ask: fileAsk(st, f.path, scope) }
   })
   return {
     key, ref: st.ref, baseSha: st.baseSha, headSha: st.headSha, commits: st.commits, files,
     overview: ov ? { overall: ov.overall, boringSummary: ov.boringSummary } : undefined,
+    prompts: st.ask.prompts,
+    scopeStatus: scope ? 'done' : st.scopeStatus,
     aiStatus: ov ? 'done' : st.aiStatus, aiError: st.aiError, notesStatus: st.notesStatus, notesError: st.notesError,
     ai: {
       backend: aiBackend(),
@@ -187,17 +220,64 @@ export function getReview(key: string, st = state(key)): Review {
   }
 }
 
-/** What the change is for, as its author says: commit messages and the PR's text. */
+/** What the change is for, as its author says: commit messages, the PR's text, and what they asked their agent. */
 function intent(st: State): string {
   const commits = st.commits.map((c) => `- ${c.subject}${c.body ? `\n  ${c.body.replace(/\n/g, '\n  ')}` : ''}`).join('\n') || '(no commit messages)'
   const { title, body } = st.ref
-  return `Commit messages:\n${commits}${title ? `\n\nPR title: ${title}` : ''}${body ? `\n\nPR description:\n${body.replace(/^/gm, '> ')}` : ''}`
+  return `Commit messages:\n${commits}${title ? `\n\nPR title: ${title}` : ''}${body ? `\n\nPR description:\n${body.replace(/^/gm, '> ')}` : ''}${promptList(st)}`
+}
+
+/** The prompts that wrote part of the change, for the AI. */
+function promptList(st: State, all = false): string {
+  const asked = st.ask.prompts.filter((p) => all || p.files > 0)
+  if (!asked.length) return ''
+  return `\n\nWhat the developer asked their coding agent, in order (from its session log; the strongest sign of intent):\n${
+    asked.map((p) => `${p.id}: ${p.text.slice(0, 1500).replace(/\n/g, '\n    ')}`).join('\n')}`
+}
+
+interface ScopeAnswer { files: { path: string; asked: boolean; reason: string }[] }
+/** Cache key of the scope check: changes with the prompts and the diff. */
+const scopeKey = (st: State) => `scope:${st.key}:${hash(JSON.stringify(st.ask.prompts.map((p) => p.text)))}`
+
+/** A file's link to the prompts, with the AI's scope check when it ran. */
+function fileAsk(st: State, path: string, scope?: ScopeAnswer): FileAsk | undefined {
+  const a = st.ask.files.get(path)
+  if (!a) return undefined
+  const s = scope?.files.find((x) => x.path === path)
+  return s ? { ...a, scope: { asked: s.asked, reason: s.reason } } : a
+}
+
+/** One AI call: does each file's change do what the prompts asked, or something nobody asked for? */
+async function runScope(st: State) {
+  if (st.scopeStatus === 'off') return
+  if (db.cacheGet(scopeKey(st))) return void (st.scopeStatus = 'done')
+  const ov = db.cacheGet<Overview>(`overview:${st.key}`)
+  let room = 80_000
+  const files = st.files.filter((f) => !f.generated && st.ask.files.has(f.path)).map((f) => {
+    const diff = (st.diffs.get(f.path) ?? '').slice(0, 6000)
+    const fits = diff.length <= room && (room -= diff.length, true)
+    return { path: f.path, status: f.status, by: st.ask.files.get(f.path)!.prompts,
+      summary: ov?.files.find((x) => x.path === f.path)?.summary, diff: fits ? diff : undefined }
+  })
+  try {
+    const { data } = await runAgent<ScopeAnswer>({
+      priority: 'background', tier: 'fast', cwd: st.ref.repo, schema: SCOPE_SCHEMA,
+      prompt: chat.scopePrompt({ prompts: promptList(st, true).trim(), files }),
+    })
+    db.cacheSet(scopeKey(st), { files: data.files.filter((x) => st.ask.files.has(x.path)) } satisfies ScopeAnswer)
+    st.scopeStatus = 'done'
+  } catch (e) {
+    st.scopeStatus = 'error'
+    st.scopeError = (e as Error).message
+    console.error('[scope]', e)
+  }
 }
 
 /** The background AI passes. Notes come second: the overview decides which files are important. */
 async function runPasses(st: State) {
   await runOverview(st)
   await runNotes(st)
+  await runScope(st)
 }
 
 async function runOverview(st: State) {
@@ -314,8 +394,13 @@ function writeChatTask(st: State) {
   writeFileSync(f.task, chat.taskMarkdown({
     title: `${st.ref.headLabel ?? st.ref.head} against ${st.ref.baseLabel ?? st.ref.base} in ${st.ref.repo}`,
     answerFile: f.answer, rerun: loadCommand(st.key), intent: intent(st), files: st.files,
-    diff: diff.slice(0, MAX_DIFF), diffCut: diff.length > MAX_DIFF,
+    diff: diff.slice(0, MAX_DIFF), diffCut: diff.length > MAX_DIFF, scope: scopeFiles(st),
   }))
+}
+
+/** Files the scope check covers, with the prompts that wrote them: those an agent session may have written. */
+function scopeFiles(st: State): { path: string; by: string[] }[] {
+  return st.files.filter((f) => !f.generated && st.ask.files.has(f.path)).map((f) => ({ path: f.path, by: st.ask.files.get(f.path)!.prompts }))
 }
 
 /** Chat mode: load the chat agent's answer file into the review. Throws (status 400) with what to fix. */
@@ -334,13 +419,17 @@ export function loadChatAnswer(key: string, given?: { text: string; from: string
   const edited = [...st.blocks].filter(([, b]) => b.length > 0).map(([path]) => ({ path, important: getReview(key).files.find((x) => x.path === path)?.class === 'important' }))
   let answer: ReturnType<typeof chat.validateAnswer>
   try {
-    answer = chat.validateAnswer(text, { files: st.files.map((x) => x.path), edited })
+    answer = chat.validateAnswer(text, { files: st.files.map((x) => x.path), edited, scope: scopeFiles(st).map((x) => x.path) })
   } catch (e) {
     throw httpError(400, `${from}: ${(e as Error).message}. Fix the file and run the command again.`)
   }
   saveOverview(st, answer.overview)
   const saved = saveNotes(st, answer, edited.map((e) => e.path))
   db.cacheSet(notedKey(key), true)
+  if (answer.scope) {
+    db.cacheSet(scopeKey(st), { files: answer.scope } satisfies ScopeAnswer)
+    st.scopeStatus = 'done'
+  }
   st.aiStatus = 'done'
   st.notesStatus = 'done'
   const points = answer.overview.files.reduce((n, f) => n + (f.points?.length ?? 0), 0)
@@ -595,7 +684,10 @@ export function retryAi(key: string) {
     st.settled = runPasses(st)
   } else if (st.notesStatus === 'error') {
     st.notesStatus = 'pending'
-    st.settled = runNotes(st)
+    st.settled = runNotes(st).then(() => runScope(st))
+  } else if (st.scopeStatus === 'error') {
+    st.scopeStatus = 'pending'
+    st.settled = runScope(st)
   }
   return getReview(key)
 }

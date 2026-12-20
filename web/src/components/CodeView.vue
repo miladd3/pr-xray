@@ -4,13 +4,16 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChangeCard from './ChangeCard.vue'
 import { createEditor, type BlockMark, type CodeEditor } from '@/lib/editor'
 import { placeCard } from '@/lib/place'
-import type { FileNotes, FileView } from '@shared/types'
+import type { AgentPrompt, FileAsk, FileNotes, FileView } from '@shared/types'
 
 const props = defineProps<{
   file: FileView
   notes?: FileNotes
   /** The notes are still being written. */
   pending: boolean
+  /** Which prompt wrote each change, and the prompts. */
+  ask?: FileAsk
+  prompts?: AgentPrompt[]
 }>()
 const emit = defineEmits<{ ask: [blocks: string[], title: string] }>()
 
@@ -26,6 +29,11 @@ let timer: ReturnType<typeof setTimeout> | undefined
 const open = ref<{ block: string; x: number; key: boolean } | null>(null)
 const at = ref<{ left: number; top: number } | null>(null)
 const note = computed(() => open.value ? props.notes?.notes.find((n) => n.blocks.includes(open.value!.block)) : undefined)
+/** The prompt that wrote the open change: null when no agent session did, undefined when there are no sessions. */
+const asked = computed(() => {
+  const id = open.value && props.ask ? props.ask.blocks[open.value.block] : undefined
+  return id === undefined ? undefined : id === null ? null : props.prompts?.find((p) => p.id === id)
+})
 const activeBlocks = computed(() => (open.value ? note.value?.blocks ?? [open.value.block] : []))
 
 /** Every block except the ones the AI called obvious. */
@@ -164,7 +172,7 @@ defineExpose({ revealLine: (line: number) => editor?.revealLine(line) })
       @mouseleave="release"
       @scroll.capture="onCardScroll"
     >
-      <ChangeCard :note="note" :pending="pending && !notes" @ask="ask" @reveal="reveal" />
+      <ChangeCard :asked="asked" :extra="open ? ask?.extra?.[open.block] : undefined" :note="note" :pending="pending && !notes" @ask="ask" @reveal="reveal" />
     </div>
   </div>
 </template>

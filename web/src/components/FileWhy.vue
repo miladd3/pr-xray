@@ -4,10 +4,11 @@ import { computed, ref } from 'vue'
 import BaseButton from './BaseButton.vue'
 import BaseNotice from './BaseNotice.vue'
 import NoteText from './NoteText.vue'
+import FileAsked from './FileAsked.vue'
 import { loadFlag, saveFlag } from '@/lib/prefs'
 import { whyTitle } from '@/lib/why'
 import type { ExplainKind } from '@/composables/useExplain'
-import type { ChangedFile } from '@shared/types'
+import type { AgentPrompt, ChangedFile } from '@shared/types'
 
 const props = defineProps<{
   file: ChangedFile
@@ -18,6 +19,8 @@ const props = defineProps<{
   error: Record<ExplainKind, string | null>
   /** Why nothing can be asked here (AI off, or a saved copy). */
   unavailable?: string | null
+  /** What the developer asked their coding agent (empty: no session found). */
+  prompts?: AgentPrompt[]
 }>()
 const emit = defineEmits<{ explain: [kind: ExplainKind]; reveal: [line: number]; ask: [] }>()
 
@@ -63,6 +66,7 @@ const coverage = computed(() => {
     </header>
 
     <div v-if="!collapsed" class="file-why-body">
+      <FileAsked v-if="file.ask && prompts?.length" :ask="file.ask" :prompts="prompts" />
       <p v-if="file.why" class="file-why-text">{{ file.why }}</p>
       <p v-else-if="pending.why || busy.why" class="file-why-working">Writing why…</p>
       <BaseNotice v-else-if="unavailable">{{ unavailable }}</BaseNotice>
