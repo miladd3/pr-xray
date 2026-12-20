@@ -49,7 +49,11 @@ TypeScript is the one syntax-wide tool we keep, because the server is TypeScript
   ```
   web/src/
     assets/       global CSS (tokens.css, base.css), fonts, icons
-    components/   reusable components
+    components/   reusable components, one folder per area:
+      base/            generic building blocks (BaseButton, BaseModal, …)
+      file/            the file list, file header and code view
+      ask/             the Ask panel
+      legacy-handoff/  copy a prompt to the user's own AI chat and paste its answer back (no AI CLI)
     views/        one component per route
     router/
     stores/       only if needed (composables first)
@@ -81,7 +85,7 @@ import { getJson } from '@/lib/http'
 const task = await getJson<Task>(`/tasks/${id}`)
 ```
 
-The editor follows the same rule: `src/lib/editor.ts` creates and configures Monaco/CodeMirror, and `components/CodeView.vue` is the only component that mounts it. Keep the editor instance out of Vue reactivity (`shallowRef` or a plain variable).
+The editor follows the same rule: `src/lib/editor.ts` creates and configures Monaco/CodeMirror, and `components/file/CodeView.vue` is the only component that mounts it. Keep the editor instance out of Vue reactivity (`shallowRef` or a plain variable).
 
 ---
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import FileListItem from './FileListItem.vue'
+import FileListItem from '@/components/file/FileListItem.vue'
 import type { ChangedFile } from '@shared/types'
 
 defineProps<{

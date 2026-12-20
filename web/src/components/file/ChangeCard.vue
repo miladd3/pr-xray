@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Why one change was made: the card over a hovered or tapped change block.
-import NoteText from './NoteText.vue'
+import NoteText from '@/components/file/NoteText.vue'
 import { AGENT_NAMES, shortPrompt } from '@/lib/agents'
 import type { AgentPrompt, Note } from '@shared/types'
 

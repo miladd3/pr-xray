@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The only component that mounts the editor (FRONTEND.md §4). Also places the card over a change block.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import ChangeCard from './ChangeCard.vue'
+import ChangeCard from '@/components/file/ChangeCard.vue'
 import { createEditor, type BlockMark, type CodeEditor } from '@/lib/editor'
 import { placeCard } from '@/lib/place'
 import type { AgentPrompt, FileAsk, FileNotes, FileView } from '@shared/types'

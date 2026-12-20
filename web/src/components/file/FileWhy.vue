@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // Why a file is part of the change, always in view above its code. A new file also lists its key behaviors here.
 import { computed, ref } from 'vue'
-import BaseButton from './BaseButton.vue'
-import BaseNotice from './BaseNotice.vue'
-import NoteText from './NoteText.vue'
-import FileAsked from './FileAsked.vue'
+import BaseButton from '@/components/base/BaseButton.vue'
+import BaseNotice from '@/components/base/BaseNotice.vue'
+import NoteText from '@/components/file/NoteText.vue'
+import FileAsked from '@/components/file/FileAsked.vue'
 import { loadFlag, saveFlag } from '@/lib/prefs'
 import { whyTitle } from '@/lib/why'
 import type { ExplainKind } from '@/composables/useExplain'

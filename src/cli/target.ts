@@ -2,8 +2,8 @@
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { cacheDir, reposDir } from './server/paths.ts'
-import type { ReviewRef } from './shared/types.ts'
+import { cacheDir, reposDir } from '../store/paths.ts'
+import type { ReviewRef } from '../shared/types.ts'
 
 /** An error caused by input or environment: printed as one line, no stack trace. */
 export class UserError extends Error {}

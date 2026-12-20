@@ -4,8 +4,8 @@ import { spawn } from 'node:child_process'
 
 const args = process.argv.slice(2)
 const procs = [
-  spawn('node', ['src/cli.ts', '--no-open', '--port', '4317', ...args], {
-    stdio: 'inherit', env: { ...process.env, PR_XRAY_WEB: '../skills/pr-xray/app/web' },
+  spawn('node', ['src/cli/main.ts', '--no-open', '--port', '4317', ...args], {
+    stdio: 'inherit', env: { ...process.env, PR_XRAY_WEB: '../../skills/pr-xray/app/web' },
   }),
   spawn('npx', ['vite', 'web', '--port', '5173'], { stdio: 'inherit' }),
 ]
