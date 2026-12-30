@@ -7,10 +7,18 @@ export class HttpError extends Error {
 }
 
 interface StaticData { key: string; responses: Record<string, unknown> }
-const baked = (window as { __PR_XRAY_STATIC__?: StaticData }).__PR_XRAY_STATIC__
+const packed = document.getElementById('pr-xray-static')
+let baked: StaticData | undefined
 
 /** Review key of a static export, or undefined when talking to a live server. */
-export const staticKey = baked?.key
+export const staticKey = packed?.dataset.key
+
+/** Unpack a static export's responses. Call it once, before the app starts. */
+export async function unpackStatic() {
+  if (!packed) return
+  const bytes = Uint8Array.from(atob(packed.textContent!), (c) => c.charCodeAt(0))
+  baked = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
+}
 
 export const READ_ONLY_MESSAGE = 'This is a saved copy of the review. Ask and review marks need the live pr-xray server.'
 

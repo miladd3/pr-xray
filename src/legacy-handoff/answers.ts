@@ -1,6 +1,6 @@
 // Checks what the user's own AI chat wrote back, a task answer file or a pasted reply, and says what to fix.
 import type { RawNote } from '../diff/blocks.ts'
-import type { NotesAnswer, Overview } from '../ai/schemas.ts'
+import type { CloseAnswer, GroupsAnswer, NotesAnswer, Overview } from '../ai/schemas.ts'
 
 export class AnswerError extends Error {
   status = 400
@@ -40,18 +40,59 @@ function readNotes(raw: any, problems: string[]): NotesAnswer {
   return out
 }
 
-/** Check the chat agent's answer against what the task asked for. Throws AnswerError with what to fix.
- *  `edited`: files whose blocks can have notes, and whether a rule makes them important. */
-export function validateAnswer(text: string, expect: { files: string[]; edited: { path: string; important: boolean }[]; scope?: string[] }):
-  { overview: Overview; scope?: { path: string; asked: boolean; reason: string }[] } & NotesAnswer {
+function readJson(text: string): any {
   let raw: any
   try {
     raw = JSON.parse(text.replace(/^\uFEFF/, '').trim().replace(/^```(?:json)?\s*|\s*```$/g, ''))
   } catch (e) {
     throw new AnswerError(`it is not valid JSON (${(e as Error).message})`)
   }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AnswerError('it must be one JSON object, as the task shows')
+  return raw
+}
+
+/** Check which groups to skip. Every group needs an entry. */
+export function validateGroups(text: string, ids: string[]): GroupsAnswer {
+  const raw = readJson(text)
+  if (!Array.isArray(raw.groups)) throw new AnswerError('"groups" must be an array')
+  const bad = raw.groups.flatMap((g: any, i: number) => (g && isStr(g.id) && typeof g.skip === 'boolean' && (g.note === undefined || isStr(g.note)) ? [] : [`groups[${i}]`]))
+  if (bad.length) throw new AnswerError(`${sample(bad)} must each have id (string), skip (true or false) and note (string)`)
+  const groups: GroupsAnswer['groups'] = raw.groups.map((g: any) => ({ id: g.id.trim(), skip: g.skip, note: (g.note ?? '').trim() }))
+  const missing = ids.filter((id) => !groups.some((g) => g.id === id))
+  if (missing.length) throw new AnswerError(`"groups" has no entry for: ${sample(missing)}`)
+  return { groups }
+}
+
+/** Check the notes on the files read in full. */
+export function validateClose(text: string, expect: { path: string; isNew: boolean }[]): CloseAnswer {
+  const raw = readJson(text)
   const problems: string[] = []
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AnswerError('it must be one JSON object with overall, boringSummary, files, notes and skipped')
+  const { notes, skipped } = readNotes(raw, problems)
+  const files: CloseAnswer['files'] = []
+  if (!Array.isArray(raw.files)) problems.push('"files" must be an array')
+  else {
+    const bad: string[] = []
+    for (const [i, f] of raw.files.entries()) {
+      if (f && isStr(f.path) && isStr(f.summary) && (f.reason === undefined || isStr(f.reason)) && isStr(f.why) && f.why.trim())
+        files.push({ path: cleanPath(f.path), summary: f.summary.trim(), reason: (f.reason ?? '').trim(), why: f.why.trim() })
+      else bad.push(`files[${i}]`)
+    }
+    if (bad.length) problems.push(`${sample(bad)} must each have path, summary, reason (strings) and why (non-empty string)`)
+    const missing = expect.filter((e) => !files.some((f) => f.path === e.path)).map((e) => e.path)
+    if (missing.length && !bad.length) problems.push(`"files" has no entry for: ${sample(missing)}`)
+  }
+  const silent = expect.filter((e) => !e.isNew && ![...notes, ...skipped].some((n) => n.file === e.path)).map((e) => e.path)
+  if (!problems.length && silent.length) problems.push(`"notes" and "skipped" say nothing about the numbered blocks of: ${sample(silent)}`)
+  if (problems.length) throw new AnswerError(problems.join('; '))
+  return { files, notes, skipped }
+}
+
+/** Check the chat agent's answer against what the task asked for. Throws AnswerError with what to fix.
+ *  `noNotes`: the outline step of a large change, which has no notes. `edited`: files whose blocks can have notes, and whether a rule makes them important. */
+export function validateAnswer(text: string, expect: { files: string[]; edited: { path: string; important: boolean }[]; scope?: string[]; noNotes?: boolean }):
+  { overview: Overview; scope?: { path: string; asked: boolean; reason: string }[] } & NotesAnswer {
+  const raw = readJson(text)
+  const problems: string[] = []
   if (!isStr(raw.overall) || !raw.overall.trim()) problems.push('"overall" must be a non-empty string')
   if (!isStr(raw.boringSummary)) problems.push('"boringSummary" must be a string')
 
@@ -74,7 +115,7 @@ export function validateAnswer(text: string, expect: { files: string[]; edited: 
     if (missing.length && !bad.length) problems.push(`"files" has no entry for: ${sample(missing)}`)
   }
 
-  const { notes, skipped } = readNotes(raw, problems)
+  const { notes, skipped } = expect.noNotes ? { notes: [], skipped: [] } : readNotes(raw, problems)
   const wanted = expect.edited.filter((e) => e.important || files.some((f) => f.path === e.path && f.risky)).map((e) => e.path)
   if (!problems.length && wanted.length && !notes.length && !skipped.length) problems.push(`"notes" is empty. Explain the numbered blocks of: ${sample(wanted)}`)
   let scope: { path: string; asked: boolean; reason: string }[] | undefined

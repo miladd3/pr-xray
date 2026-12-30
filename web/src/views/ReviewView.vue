@@ -10,6 +10,7 @@ import FileList from '@/components/file/FileList.vue'
 import FileHeader from '@/components/file/FileHeader.vue'
 import AskPanel from '@/components/ask/AskPanel.vue'
 import CodeView from '@/components/file/CodeView.vue'
+import BinaryFile from '@/components/file/BinaryFile.vue'
 import FileWhy from '@/components/file/FileWhy.vue'
 import LegacyExplainModal from '@/components/legacy-handoff/LegacyExplainModal.vue'
 import { READ_ONLY_MESSAGE } from '@/lib/http'
@@ -166,8 +167,9 @@ function toggleClass() {
             <code>{{ selectedPath }}</code> isn't changed by this branch. It's shown for context.
           </div>
           <p v-if="fileView.error.value" class="review-view-status review-view-status--error">{{ fileView.error.value }}</p>
+          <BinaryFile v-if="fileView.view.value?.binary" :sizes="fileView.view.value.binary" />
           <CodeView
-            v-if="fileView.view.value"
+            v-else-if="fileView.view.value"
             ref="codeView"
             class="review-view-code"
             :file="fileView.view.value"

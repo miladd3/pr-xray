@@ -50,9 +50,10 @@ pr-xray opens a local review page for a set of changes. The user reads the page 
 
    1. Give the user the URL first and say the summaries and explanations appear on the page in a minute.
    2. Read the task file at `<path>`. If your file tools can't open files outside the workspace, read it with `cat <path>` in the terminal.
-   3. Do what it says: write one JSON file with an overview; for every changed file a summary, a risk flag and a simple-words "why" (why the change needed that file); key behaviors for important new files; and notes that explain the numbered change blocks of important edited files. Copy each note's "evidence" line exactly from the code: pr-xray checks it. Write it to the answer path the task names. If you can't write there, write it anywhere you're allowed to.
+   3. Do what it says: write one JSON file in the shape it shows. For most changes that is an overview; for every changed file a summary, a risk flag and a simple-words "why" (why the change needed that file); key behaviors for important new files; and notes that explain the numbered change blocks of important edited files. Copy each note's "evidence" line exactly from the code: pr-xray checks it. Write it to the answer path the task names. If you can't write there, write it anywhere you're allowed to.
    4. Run the `load` command the task gives. If you wrote the answer somewhere else, add that file's path at the end. If the command prints `pr-xray: error:`, fix the JSON as it says and run it again. If the answer file is inside the repo, delete it once loading succeeds.
-   5. When it prints `loaded summaries for …`, tell the user the page has updated by itself and how many files are now marked important.
+   5. If it prints another `pr-xray: chat task:` line, the change is too large to read whole and has more steps (up to three in all). The task file now holds the next step: read it again, and do 3 and 4 again. Answer from what the task gives you, without opening the changed files yourself: that keeps the tokens low.
+   6. When it prints `loaded summaries for …` and no new task, tell the user the page has updated by itself and how many files are now marked important.
 
    Don't skip this step and don't make up content you didn't check: the user decides what to review in detail based on it.
 

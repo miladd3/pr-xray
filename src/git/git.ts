@@ -12,6 +12,16 @@ function git(repo: string, args: string[], input?: string): Promise<string> {
   })
 }
 
+/** Run `fn` on every item, a few at a time: one git process per file adds up on a large change. Results keep the order. */
+export async function mapFew<T, R>(items: T[], fn: (item: T) => Promise<R>, atOnce = 8): Promise<R[]> {
+  const out: R[] = new Array(items.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(atOnce, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]) }
+  }))
+  return out
+}
+
 /** A command that may fail: exit code and output. `missing`: the program isn't installed. */
 export interface RunResult { code: number; out: string; err: string; missing?: boolean }
 
@@ -98,6 +108,11 @@ export async function changedFiles(repo: string, from: string, to: string): Prom
   return files
 }
 
+/** A file's size in bytes at a commit, without reading it. */
+export async function sizeAt(repo: string, sha: string, path: string): Promise<number | undefined> {
+  try { return Number((await git(repo, ['cat-file', '-s', `${sha}:${path}`])).trim()) } catch { return undefined }
+}
+
 export async function fileAt(repo: string, sha: string, path: string): Promise<string | null> {
   try {
     return await git(repo, ['show', `${sha}:${path}`])
@@ -113,17 +128,22 @@ export async function unifiedDiff(repo: string, from: string, to: string, exclud
 }
 
 /** Paths that `.gitattributes` at commit `sha` marks `linguist-generated` (build output, bundles, lockfiles). */
-export async function generatedPaths(repo: string, sha: string, paths: string[]): Promise<Set<string>> {
+export const generatedPaths = (repo: string, sha: string, paths: string[]) => withAttr(repo, sha, paths, 'linguist-generated', ['set', 'true'])
+
+/** Paths that `.gitattributes` marks `-diff` or `binary`, so git shows no text for them even if they have some. */
+export const hiddenFromDiff = (repo: string, sha: string, paths: string[]) => withAttr(repo, sha, paths, 'diff', ['unset'])
+
+async function withAttr(repo: string, sha: string, paths: string[], attr: string, values: string[]): Promise<Set<string>> {
   if (!paths.length) return new Set()
   const input = paths.join('\0') + '\0'
-  const args = ['-z', '--stdin', 'linguist-generated']
+  const args = ['-z', '--stdin', attr]
   // --source reads .gitattributes from the commit (git 2.40+); older git falls back to the working tree.
   const out = await git(repo, ['check-attr', `--source=${sha}`, ...args], input)
     .catch(() => git(repo, ['check-attr', ...args], input))
     .catch(() => '')
   const parts = out.split('\0')
   const found = new Set<string>()
-  for (let i = 0; i + 2 < parts.length; i += 3) if (parts[i + 2] === 'set' || parts[i + 2] === 'true') found.add(parts[i])
+  for (let i = 0; i + 2 < parts.length; i += 3) if (values.includes(parts[i + 2])) found.add(parts[i])
   return found
 }
 

@@ -6,12 +6,20 @@ import * as prompts from '../ai/prompts.ts'
 import { NOTES_SCHEMA, type NotesAnswer } from '../ai/schemas.ts'
 import { fileDiff, getReview, httpError, intent, MAX_DIFF, requireAi, state, type State } from './state.ts'
 import { fileNotes, notesKey, saveNotes, whyKey, type SavedNotes } from './cache.ts'
+import { reading } from './reading.ts'
 import type { FileNotes } from '../shared/types.ts'
+
+/** The changed files for a prompt: without the ones the AI skips, and not hundreds. */
+function changedNames(st: State): string[] {
+  const names = reading(st).files.map((x) => x.path)
+  const rest = st.files.length - Math.min(names.length, 150)
+  return [...names.slice(0, 150), ...(rest ? [`and ${rest} more`] : [])]
+}
 
 export function whyInput(st: State, path: string) {
   const f = st.files.find((x) => x.path === path)
   if (!f) throw httpError(404, `not a changed file: ${path}`)
-  return { path, status: f.status, intent: intent(st), changedFiles: st.files.map((x) => x.path), fileDiff: fileDiff(st, path).slice(0, 30000) }
+  return { path, status: f.status, intent: intent(st), changedFiles: changedNames(st), fileDiff: fileDiff(st, path).slice(0, 30000) }
 }
 
 /** Why the change needed this file. From the overview pass when it has one; else asked now (AI CLI).
@@ -32,7 +40,7 @@ export async function why(key: string, path: string): Promise<{ why: string }> {
 export function notesInput(st: State, path: string) {
   const f = st.files.find((x) => x.path === path)
   const isNew = f?.status === 'added'
-  if (!f || f.generated || !(isNew || st.blocks.get(path)?.length)) throw httpError(404, `nothing to explain in ${path}`)
+  if (!f || f.generated || f.leftOut?.kind === 'binary' || !(isNew || st.blocks.get(path)?.length)) throw httpError(404, `nothing to explain in ${path}`)
   const diff = fileDiff(st, path)
   return { intent: intent(st), isNew, diffs: [{ path, diff: (isNew ? diff : numberBlocks(diff)).slice(0, MAX_DIFF) }] }
 }

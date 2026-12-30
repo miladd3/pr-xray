@@ -1,13 +1,21 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import ClassBadge from '@/components/base/ClassBadge.vue'
 import type { ChangedFile } from '@shared/types'
 
-defineProps<{
+const props = defineProps<{
   file: ChangedFile
   /** A saved copy: class and reviewed state are shown but can't be changed. */
   readonly?: boolean
 }>()
 const emit = defineEmits<{ toggleClass: []; toggleReviewed: [] }>()
+
+/** On a change too large to read whole: how little the AI saw of this file. */
+const look = computed(() => ({
+  outline: 'Quick look only: the AI saw an outline of this file, not all of its changes.',
+  none: 'The AI did not look at this file: the change has too many.',
+  full: '',
+})[props.file.look ?? 'full'])
 </script>
 
 <template>
@@ -29,6 +37,7 @@ const emit = defineEmits<{ toggleClass: []; toggleReviewed: [] }>()
       </label>
     </div>
     <p v-if="file.summary && !file.why" class="file-header-summary">{{ file.summary }}</p>
+    <p v-if="look" class="file-header-look">{{ look }}</p>
     <p v-if="file.aiReason" class="file-header-reason">⚑ {{ file.aiReason }}</p>
   </div>
 </template>
@@ -60,6 +69,7 @@ const emit = defineEmits<{ toggleClass: []; toggleReviewed: [] }>()
   user-select: none;
 }
 .file-header-reviewed--done { border-color: var(--color-ok); color: var(--color-ok); background: var(--color-ok-soft); }
+.file-header-look { margin: 0; font-size: var(--text-sm); color: var(--color-text-muted); }
 .file-header-summary { margin: 0; font-size: var(--text-sm); }
 .file-header-reason {
   margin: 0;

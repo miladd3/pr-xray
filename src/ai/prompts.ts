@@ -54,16 +54,88 @@ export const fence = (code: string) => {
   return `${'`'.repeat(ticks)}\n${code}\n${'`'.repeat(ticks)}`
 }
 
-export interface FileLine { path: string; status: string; additions: number; deletions: number; ruleClass: string; generated?: boolean }
+export interface FileLine { path: string; status: string; additions: number; deletions: number; ruleClass: string }
 
 /** One line per changed file, with the class the repo's rules gave it. */
 export const fileList = (files: FileLine[]) =>
-  files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, ${f.generated
-    ? 'generated build output, not in the diff: summarize it as rebuilt output, never risky'
-    : `rule: ${f.ruleClass}`})`).join('\n')
+  files.map((f) => `- ${f.path} (${f.status}, +${f.additions} -${f.deletions}, rule: ${f.ruleClass})`).join('\n')
+
+/** Files the AI doesn't get, in a prompt. */
+export const leftOutText = (lines: string) =>
+  lines && `\nAlso changed, but left out on purpose. Count them in boringSummary, and give them no entry in files:\n${lines}\n`
+
+export const GROUPS_RULES = `- groups: one entry { id, skip, note } for EVERY group.
+  - skip: true only when no reviewer would read any file of the group: a tool wrote them, or they are bulk data or
+    assets. Code, scripts, tests, docs and settings a person wrote are never skipped. When unsure: false.
+  - note: when skipped, one sentence in simple words on what these files are and why they don't need reading. Else empty.`
+
+/** Large change, step 1, for an AI CLI: which groups of alike files to skip. */
+export const groupsPrompt = (a: { groups: string }) =>
+  `You help a human review a code change that is too large to read whole. Its files are grouped by type, folder and
+status. Decide from each group's counts and samples which groups nobody needs to read.
+${SOURCE_NOTE}
+
+Return:
+${GROUPS_RULES}
+
+Groups:
+
+${a.groups}`
+
+export const OUTLINE_RULES = `- overall: 1-2 sentences on what this change does.
+- boringSummary: one line summarizing all files that aren't risky.
+- files: for EVERY file outlined below, riskiest first:
+  - summary: max 12 words.
+  - risky: true if a reviewer must look: security/auth, untrusted input, money, saved data, data loss, public API change,
+    behaviour change not described in the intent. You only see an outline, so when it could be one of these, say true.
+    Risky files are read in full next, about 100,000 characters in all, so don't flag files that are only large.
+  - reason: short, empty if not risky.
+  - why: ONE short, simple sentence: why the change needed this file. No jargon.`
+
+/** Large change, step 2, for an AI CLI: the overview from an outline of each file. */
+export const outlinePrompt = (a: { intent: string; outlines: string; leftOut: string }) =>
+  `You are helping a human review a code change that is too large to read whole. Be short and concrete, plain words.
+Below is an outline of each file: where it changed, and its main changed lines.
+${SOURCE_NOTE}
+
+Intent:
+${a.intent}
+${leftOutText(a.leftOut)}
+Outlines:
+
+${a.outlines}
+
+Return:
+${OUTLINE_RULES}`
+
+export interface CloseRead { path: string; isNew: boolean; diff: string }
+
+export const CLOSE_RULES = `- files: for EVERY file below, { path, summary, reason, why }, now that you see all of its changes:
+  - summary: max 12 words.
+  - reason: short: what a reviewer must check in it.
+  - why: why the change needed this file.
+${WHY_RULES.replace(/^/gm, '    ')}
+- notes and skipped, for files marked "edited": ${NOTES_RULES}
+- notes, for files marked "new": blocks is [], and list ${POINTS_RULES}`
+
+/** Large change, step 3, for an AI CLI: the risky files in full. */
+export const closePrompt = (a: { intent: string; files: CloseRead[] }) =>
+  `You explain the riskiest files of a large code change to its reviewer.
+${SOURCE_NOTE}
+
+Return:
+${CLOSE_RULES}
+
+Intent of the change:
+${a.intent}
+
+${closeDiffs(a.files)}`
+
+export const closeDiffs = (files: CloseRead[]) =>
+  files.map((d) => `Diff of ${d.path} (${d.isNew ? 'new' : 'edited'}):\n${fence(d.diff)}`).join('\n\n')
 
 /** The overview pass for an AI CLI. */
-export const overviewPrompt = (a: { intent: string; files: FileLine[]; diff: string }) =>
+export const overviewPrompt = (a: { intent: string; files: FileLine[]; diff: string; leftOut: string }) =>
   `You are helping a human review a code change. Be short and concrete, plain words.
 ${SOURCE_NOTE}
 
@@ -72,7 +144,7 @@ ${a.intent}
 
 Changed files and the class given by the repo's rules:
 ${fileList(a.files)}
-
+${leftOutText(a.leftOut)}
 Diff:
 ${a.diff}
 

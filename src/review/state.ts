@@ -8,13 +8,15 @@ import * as db from '../store/store.ts'
 import { classify, parseConfig, type ImportanceConfig } from '../diff/classify.ts'
 import { parseBlocks, type CodeBlock } from '../diff/blocks.ts'
 import { languageOf, SymbolIndex } from '../diff/symbols.ts'
+import { isBinaryDiff, isLockFile, LEFT_OUT, type FileGroup } from '../diff/triage.ts'
 import { aiBackend, hasCli, AiOffError, ENABLE_AI } from '../ai/runner.ts'
 import type { Overview } from '../ai/schemas.ts'
 import { attribute, readSessions, repoCheck, sessionsOff, type Attribution } from '../sessions/index.ts'
 import { fileAsk, fileNotes, notedKey, scopeKey, whyKey, type ScopeAnswer } from './cache.ts'
 import { runPasses } from './passes.ts'
+import { leftOut, looks, reading } from './reading.ts'
 import { chatFiles, writeChatTask } from '../legacy-handoff/task.ts'
-import type { AskThread, ChangedFile, Review, ReviewRef } from '../shared/types.ts'
+import type { AskThread, ChangedFile, LeftOut, Review, ReviewRef } from '../shared/types.ts'
 
 export interface State {
   key: string
@@ -22,13 +24,15 @@ export interface State {
   baseSha: string
   headSha: string
   commits: Review['commits']
-  files: Omit<ChangedFile, 'class' | 'classSource' | 'reviewed' | 'summary' | 'aiReason' | 'blockCount'>[]
+  files: Omit<ChangedFile, 'class' | 'classSource' | 'reviewed' | 'summary' | 'aiReason' | 'blockCount' | 'look'>[]
   cfg: ImportanceConfig
   index: SymbolIndex
   /** Each file's part of the diff, without generated files. */
   diffs: Map<string, string>
   /** The change blocks of each edited (modified or renamed) file. */
   blocks: Map<string, CodeBlock[]>
+  /** Alike files the AI may skip together (reading.ts fills it when first needed). */
+  groups?: FileGroup[]
   aiStatus: Review['aiStatus']
   aiError?: string
   notesStatus: Review['notesStatus']
@@ -53,6 +57,7 @@ export const hash = (s: string) => createHash('sha256').update(s).digest('hex').
 /** An error the API answers with this HTTP status. */
 export const httpError = (status: number, message: string) => Object.assign(new Error(message), { status })
 
+/** Most of a diff one prompt gets. A larger change is read in steps (reading.ts). */
 export const MAX_DIFF = 150_000
 
 export async function openReview(ref: ReviewRef): Promise<Review> {
@@ -112,15 +117,21 @@ async function build(key: string, ref: ReviewRef, baseSha: string, headSha: stri
   for (const [p, c] of await git.readMany(repo, headSha, codeFiles)) index.add(p, c)
 
   const cfg = parseConfig(cfgText)
+  const binary = await binaryPaths(repo, headSha, names, diffs)
   const files: State['files'] = []
   const blocks = new Map<string, CodeBlock[]>()
-  for (const n of names) {
+  const changes = await git.mapFew(names, async (n) => (binary.has(n.path) ? { addedLines: [], removed: [] }
+    : git.lineChanges(repo, baseSha, headSha, n.path, n.oldPath, generated.has(n.path))))
+  for (const [i, n] of names.entries()) {
     const gen = generated.has(n.path)
-    const { addedLines, removed } = await git.lineChanges(repo, baseSha, headSha, n.path, n.oldPath, gen)
+    const { addedLines, removed } = changes[i]
     const deletions = removed.reduce((s, b) => s + b.lines.length, 0)
     const rule = classify(n.path, cfg)
+    // A lock file stays readable when the repo's rules call it important.
+    const kind = gen ? 'generated' : binary.has(n.path) ? 'binary' : isLockFile(n.path) && rule.class !== 'important' ? 'lock' : undefined
+    const out: LeftOut | undefined = kind && LEFT_OUT[kind](n.path)
     files.push({ path: n.path, oldPath: n.oldPath, status: n.status, language: languageOf(n.path),
-      additions: addedLines.length, deletions, ruleClass: gen ? 'boring' : rule.class, ...(gen ? { generated: true } : {}) })
+      additions: addedLines.length, deletions, ruleClass: gen ? 'boring' : rule.class, ...(gen ? { generated: true } : {}), ...(out ? { leftOut: out } : {}) })
     if (!gen && (n.status === 'modified' || n.status === 'renamed')) blocks.set(n.path, parseBlocks(diffs.get(n.path) ?? ''))
   }
   // Chat mode: 'waiting' until the chat agent's answer is loaded (see loadChatAnswer).
@@ -137,6 +148,16 @@ async function build(key: string, ref: ReviewRef, baseSha: string, headSha: stri
   st.settled = hasCli() ? runPasses(st) : st.askReady
   if (initial === 'waiting' && db.cacheGet(notedKey(key))) st.notesStatus = 'done'
   return st
+}
+
+/** Changed files git has no text for. Text that `.gitattributes` only hides from diffs (`-diff`) isn't one. */
+async function binaryPaths(repo: string, headSha: string, names: git.NameStatus[], diffs: Map<string, string>): Promise<Set<string>> {
+  const found = new Set(names.filter((n) => isBinaryDiff(diffs.get(n.path) ?? '')).map((n) => n.path))
+  for (const p of await git.hiddenFromDiff(repo, headSha, [...found])) {
+    const text = await git.fileAt(repo, headSha, p)
+    if (text !== null && !text.slice(0, 8000).includes('\0')) found.delete(p)
+  }
+  return found
 }
 
 /** The agent sessions on this machine that wrote part of the change, matched line by line. Never fails the review. */
@@ -174,8 +195,8 @@ function splitDiff(diff: string, paths: string[]): Map<string, string> {
   return out
 }
 
-/** The whole diff, as the AI gets it. */
-export const fullDiff = (st: State) => [...st.diffs.values()].join('\n')
+/** The whole diff, as the AI gets it: without the files left out. */
+export const fullDiff = (st: State) => reading(st).files.map((f) => st.diffs.get(f.path)).filter(Boolean).join('\n')
 
 export const fileDiff = (st: State, path: string): string => st.diffs.get(path) ?? ''
 
@@ -190,11 +211,14 @@ export function getReview(key: string, st = state(key)): Review {
   const ov = db.cacheGet<Overview>(`overview:${key}`)
   const fs = db.fileStates(key)
   const scope = db.cacheGet<ScopeAnswer>(scopeKey(st))
+  const out = leftOut(st)
+  const look = looks(st)
   const files: ChangedFile[] = st.files.map((f) => {
+    const skip = out.get(f.path)
     const ai = ov?.files.find((x) => x.path === f.path)
     let cls = f.ruleClass
-    let source: ChangedFile['classSource'] = f.generated ? 'generated' : classify(f.path, st.cfg).source
-    if (ai?.risky && st.cfg.aiFlags && cls === 'boring' && !f.generated) {
+    let source: ChangedFile['classSource'] = f.generated ? 'generated' : skip ? 'leftOut' : classify(f.path, st.cfg).source
+    if (ai?.risky && st.cfg.aiFlags && cls === 'boring' && !skip) {
       cls = 'important'
       source = 'ai'
     }
@@ -203,8 +227,9 @@ export function getReview(key: string, st = state(key)): Review {
       cls = s.override
       source = 'human'
     }
-    return { ...f, class: cls, classSource: source, aiReason: ai?.risky && !f.generated ? ai.reason : undefined,
-      summary: ai?.summary, why: ai?.why || db.cacheGet<string>(whyKey(key, f.path)),
+    return { ...f, class: cls, classSource: source, leftOut: skip, look: look(f.path),
+      aiReason: ai?.risky && !skip ? ai.reason : undefined,
+      summary: ai?.summary, why: ai?.why || db.cacheGet<string>(whyKey(key, f.path)) || skip?.note,
       notes: fileNotes(st, f.path), blockCount: st.blocks.get(f.path)?.length ?? 0, reviewed: s?.reviewed ?? false,
       ask: fileAsk(st, f.path, scope) }
   })
