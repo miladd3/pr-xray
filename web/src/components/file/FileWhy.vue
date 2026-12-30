@@ -37,7 +37,7 @@ const large = computed(() => isNew.value && props.file.class === 'important')
 const points = computed(() => (isNew.value ? props.file.notes?.notes ?? [] : []))
 const pointsOpen = !matchMedia('(max-width: 760px)').matches
 
-const canExplain = computed(() => !props.unavailable && !props.file.generated && !props.file.notes && !props.pending.notes
+const canExplain = computed(() => !props.unavailable && !props.file.generated && props.file.leftOut?.kind !== 'binary' && !props.file.notes && !props.pending.notes
   && (isNew.value || props.file.blockCount > 0))
 
 const changes = (n: number) => `${n} change${n === 1 ? '' : 's'}`

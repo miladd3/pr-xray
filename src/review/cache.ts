@@ -2,7 +2,7 @@
 // and "why" answers. Cache keys change with the code they describe, so a new commit only redoes what it touched.
 import * as db from '../store/store.ts'
 import { blockId, blocksHash, checkNotes, checkPoints, parseBlocks, type RawNote } from '../diff/blocks.ts'
-import type { NotesAnswer, Overview } from '../ai/schemas.ts'
+import type { CloseAnswer, NotesAnswer, Overview } from '../ai/schemas.ts'
 import { hash, type State } from './state.ts'
 import type { FileAsk, FileNotes } from '../shared/types.ts'
 
@@ -61,6 +61,16 @@ export function saveOverview(st: State, ov: Overview) {
     if (f.points?.length && st.files.some((x) => x.path === f.path && x.status === 'added' && !x.generated))
       db.cacheSet(notesKey(st, f.path), { notes: f.points, skipped: [] } satisfies SavedNotes)
   }
+}
+
+/** Save the full read of a large change's risky files: its notes, and better summaries than the outline gave. */
+export function saveClose(st: State, answer: CloseAnswer, paths: string[]): number {
+  const ov = db.cacheGet<Overview>(`overview:${st.key}`)
+  if (ov) db.cacheSet(`overview:${st.key}`, { ...ov, files: ov.files.map((f) => {
+    const better = paths.includes(f.path) ? answer.files.find((x) => x.path === f.path) : undefined
+    return better ? { ...f, summary: better.summary || f.summary, reason: better.reason || f.reason, why: better.why || f.why } : f
+  }) } satisfies Overview)
+  return saveNotes(st, answer, paths)
 }
 
 export const whyKey = (key: string, path: string) => `why:${key}:${path}`

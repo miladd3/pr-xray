@@ -2,7 +2,7 @@
 
 export type FileClass = 'important' | 'boring'
 /** 'generated': `.gitattributes` marks the file `linguist-generated`, so it stays boring and the AI skips it. */
-export type ClassSource = 'rule' | 'default' | 'ai' | 'human' | 'generated'
+export type ClassSource = 'rule' | 'default' | 'ai' | 'human' | 'generated' | 'leftOut'
 export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed'
 /** 'chat': no AI CLI. Summaries and notes come from the chat agent that started pr-xray (`pr-xray load`),
  *  and Ask hands the user a prompt to paste into their own AI chat. */
@@ -85,6 +85,14 @@ export interface FileAsk {
   scope?: { asked: boolean; reason: string }
 }
 
+/** Why the AI didn't read a file. 'group': the AI chose to skip it with others like it. */
+export interface LeftOut {
+  kind: 'binary' | 'lock' | 'generated' | 'group'
+  /** Names the files it is listed with, e.g. ".png files". */
+  label: string
+  note: string
+}
+
 export interface ChangedFile {
   path: string
   oldPath?: string
@@ -98,6 +106,9 @@ export interface ChangedFile {
   ruleClass: FileClass
   /** Marked `linguist-generated` in `.gitattributes`: always boring, left out of the AI's diff and notes. */
   generated?: boolean
+  leftOut?: LeftOut
+  /** Only for a change too large to read whole: read in full, only an outline of it, or not at all. */
+  look?: 'full' | 'outline' | 'none'
   aiReason?: string
   summary?: string
   /** Why the change needed this file, in simple words (AI). */
@@ -151,6 +162,8 @@ export interface FileView {
   removed: RemovedBlock[]
   /** Change blocks of an edited file. */
   blocks: Block[]
+  /** Not text, so only its size in bytes is shown. A side that doesn't exist is missing. */
+  binary?: { before?: number; after?: number }
 }
 
 export interface AskMessage {

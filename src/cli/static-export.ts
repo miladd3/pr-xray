@@ -1,8 +1,12 @@
 // `--static out.html`: one self-contained file with the review, summaries and notes baked in.
-// The UI reads the baked responses instead of calling the server; Ask and review marks are disabled.
+// It is readable without scripts (static-page.ts), e.g. in a phone's file preview. With scripts, the UI takes over: it
+// reads the baked responses instead of calling the server; Ask and review marks are disabled.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
+import { reviewHtml } from './static-page.ts'
 import * as review from '../review/state.ts'
+import { mapFew } from '../git/git.ts'
 import { fileView } from '../review/file-view.ts'
 import type { ReviewRef } from '../shared/types.ts'
 
@@ -36,11 +40,14 @@ export async function writeStatic(ref: ReviewRef, dist: string, out: string, pro
   const responses: Record<string, unknown> = {}
   responses[`/reviews/${k}`] = { ...r, readOnly: true }
   responses[`/reviews/${k}/threads`] = review.listThreads(k)
-  for (const f of r.files) {
-    responses[`/reviews/${k}/file?${new URLSearchParams({ path: f.path })}`] = await fileView(k, f.path)
-  }
-  const payload = JSON.stringify({ key: k, responses }).replace(/</g, '\\u003c')
-  const html = inlineUi(dist).replace('<head>', `<head>\n<script>window.__PR_XRAY_STATIC__=${payload}</script>`)
+  const views = await mapFew(r.files, (f) => fileView(k, f.path))
+  r.files.forEach((f, i) => { responses[`/reviews/${k}/file?${new URLSearchParams({ path: f.path })}`] = views[i] })
+  // Compressed: a large change is megabytes of code. The page unpacks it (web/src/lib/http.ts).
+  const payload = gzipSync(JSON.stringify({ key: k, responses }), { level: 9 }).toString('base64')
+  // Function replacements: the text may hold "$&", which a replacement string would expand.
+  const html = inlineUi(dist)
+    .replace('<head>', () => `<head>\n<script type="application/gzip" id="pr-xray-static" data-key="${k}">${payload}</script>`)
+    .replace('<div id="app"></div>', () => `<div id="app">${reviewHtml(r)}</div>`)
   writeFileSync(out, html)
   return { review: r, bytes: Buffer.byteLength(html) }
 }

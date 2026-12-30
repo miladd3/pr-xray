@@ -75,6 +75,7 @@ AI agents now write a lot of the pull requests. Reviewing them is the slow part.
 - **Why this file?** Above the code, every file says in simple words why it was created or changed, and what would be missing without it. An important new file also lists the behaviors worth knowing, such as limits and edge cases. Click one to jump to its line.
 - **Why this change?** Point at a change in an important file and a card says why it was made: the edge case it handles, the bug it avoids, with an example when that helps. Each explanation quotes a line of code, and pr-xray checks that the line is really there. If it isn't, or the AI wasn't sure, the card says *Likely*. For boring files, click *Explain changes*.
 - **What you asked vs what you got.** If Claude Code, Codex or GitHub Copilot (VS Code chat, or the Copilot CLI) wrote the change on your machine, pr-xray reads their session logs and shows the prompt behind every file and change. It flags files that do something no prompt asked for, changes no agent session wrote, and hand-written lines hidden inside the agent's changes. The match is line by line, with no AI; the "not asked for" check uses your AI CLI, or in chat mode your AI chat writes it with the summaries. Copilot's chat format isn't documented, so if your VS Code keeps its data somewhere unusual, point `PR_XRAY_VSCODE_USER` at its `User` folder. Logs stay on your machine, but a `--static` export includes the prompts. Turn it off with `PR_XRAY_SESSIONS=0`.
+- **Huge pull requests.** When a change is too large for one read, the AI first picks which groups of files nobody needs to read, such as files a tool wrote. Then it looks at a short outline of the rest and reads only the risky files in full. The page says which files got only a quick look. Pictures, models and other files that aren't text show just their size.
 - **Ask about a change or a file.** The question goes out with the code, the functions around it, who calls them, and the diff. Answers are saved as review notes.
 
 ## Why not just the GitHub diff or an AI review bot?
@@ -118,7 +119,7 @@ node $X clean                                   # stop it and free old reviews, 
 | `--port <n>` | Listen on this port (default 4317, or the next free one) |
 | `--no-open` | Print the URL without opening a browser |
 | `--detach` | Run in the background and exit once the page is ready. `node $X stop` ends it, and it stops by itself after 2 idle hours (`PR_XRAY_IDLE_MINUTES`, `0` = never). Old links still open on the next run. |
-| `--static out.html` | Write one self-contained HTML file with the summaries and explanations, to share. Ask is off in it. |
+| `--static out.html` | Write one self-contained HTML file with the summaries and explanations, to share. Ask is off in it. Where scripts don't run, such as a phone's file preview, it shows the summaries and explanations without the code. |
 
 ## Requirements
 

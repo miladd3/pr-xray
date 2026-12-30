@@ -7,13 +7,13 @@ so you can find a feature by its folder name. The UI is described in [FRONTEND.m
 
 | Folder | What it does |
 | --- | --- |
-| `cli/` | The command line. `main.ts` reads the arguments and runs a command; `server-process.ts` finds, starts and stops the background server; `target.ts` turns a PR link or branch names into what to review; `static-export.ts` writes `--static` files; `clean.ts` is `pr-xray clean`. |
+| `cli/` | The command line. `main.ts` reads the arguments and runs a command; `server-process.ts` finds, starts and stops the background server; `target.ts` turns a PR link or branch names into what to review; `static-export.ts` writes `--static` files, and `static-page.ts` their version for places without scripts; `clean.ts` is `pr-xray clean`. |
 | `server/` | The HTTP server. `routes.ts` lists every API route; `http.ts` serves them and the built UI. |
-| `review/` | A review from start to end. `state.ts` opens and builds a review and puts together what the page shows; `passes.ts` runs the background AI passes (overview, notes, scope check); `ask.ts` and `explain.ts` answer what the reviewer asks for; `cache.ts` saves and reads back what the AI wrote; `file-view.ts` and `worktree.ts` give the code at the change. |
+| `review/` | A review from start to end. `state.ts` opens and builds a review and puts together what the page shows; `reading.ts` decides what the AI reads (see below); `passes.ts` runs the background AI passes (overview, notes, scope check); `ask.ts` and `explain.ts` answer what the reviewer asks for; `cache.ts` saves and reads back what the AI wrote; `file-view.ts` and `worktree.ts` give the code at the change. |
 | `ai/` | Calling the AI. `runner.ts` picks the backend and queues calls; `claude.ts` and `codex.ts` run each CLI; `prompts.ts` holds every prompt and writing rule; `schemas.ts` holds the answer shapes. |
 | `sessions/` | What the developer asked their coding agent, from the agent's own logs. One file per agent (`claude.ts`, `codex.ts`, `copilot.ts`); `read.ts` finds the logs; `attribute.ts` matches their edits to the diff. No AI. |
 | `legacy-handoff/` | The path for machines with no AI CLI: the user's own AI chat (e.g. GitHub Copilot in VS Code) does the AI work. `task.ts` and `task-file.ts` write the task file for the chat agent and load its answer; `paste.ts` gives prompts to paste and keeps the answers pasted back; `answers.ts` checks those answers; `load-command.ts` is `pr-xray load`; `routes.ts` adds its API routes. |
-| `diff/` | Reading a diff, no AI: change blocks (`blocks.ts`), important or boring (`classify.ts`), and functions and who calls them (`symbols.ts`). |
+| `diff/` | Reading a diff, no AI: change blocks (`blocks.ts`), important or boring (`classify.ts`), what to skip or outline in a large change (`triage.ts`), and functions and who calls them (`symbols.ts`). |
 | `git/` | The only module that runs `git` for a review. |
 | `store/` | Where data lives: the JSON store (`store.ts`) and the cache folder (`paths.ts`). |
 | `shared/` | Types used by both the server and the UI. |
@@ -32,6 +32,19 @@ cli/main.ts ──starts──▶ server/http.ts ──routes.ts──▶ review
 
 What the AI writes is saved in the store through `review/cache.ts`, whichever way it arrived, so the page reads it the
 same way.
+
+## What the AI reads
+
+Files git has no text for, lock files and files marked `linguist-generated` are never sent. If the rest fits in one
+prompt (`MAX_DIFF`), the AI reads it whole. If not, `review/reading.ts` takes it in steps, in the CLI and in chat mode:
+
+1. **Groups.** Files are grouped by type, folder and status. The AI sees counts and two short samples of each group and
+   says which to skip. pr-xray has no list of file types to skip, so this works in any codebase.
+2. **Outline.** The AI sees the least indented changed lines of each file that's left (up to 300 files), writes the
+   summaries and flags the risky files. If the rest now fits in one prompt, it is read whole instead.
+3. **Full read.** The important files, riskiest first, up to `MAX_FULL`.
+
+`ChangedFile.leftOut` and `look` tell the page what was skipped and what got only an outline.
 
 ## Rules of thumb
 

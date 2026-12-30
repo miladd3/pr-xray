@@ -3,9 +3,11 @@ import * as db from '../store/store.ts'
 import { numberBlocks } from '../diff/blocks.ts'
 import { runAgent } from '../ai/runner.ts'
 import * as prompts from '../ai/prompts.ts'
-import { NOTES_SCHEMA, OVERVIEW_SCHEMA, SCOPE_SCHEMA, type NotesAnswer, type Overview } from '../ai/schemas.ts'
+import { describeGroup } from '../diff/triage.ts'
+import { CLOSE_SCHEMA, GROUPS_SCHEMA, NOTES_SCHEMA, OUTLINE_SCHEMA, OVERVIEW_SCHEMA, SCOPE_SCHEMA, type CloseAnswer, type GroupsAnswer, type NotesAnswer, type Overview } from '../ai/schemas.ts'
+import { closeReads, groupsOf, leftOutLines, needsGroups, outlined, reading, saveFull, saveGroups } from './reading.ts'
 import { fullDiff, getReview, intent, MAX_DIFF, promptList, state, type State } from './state.ts'
-import { notedKey, saveNotes, saveOverview, scopeKey, type ScopeAnswer } from './cache.ts'
+import { notedKey, saveClose, saveNotes, saveOverview, scopeKey, type ScopeAnswer } from './cache.ts'
 
 /** One AI call: does each file's change do what the prompts asked, or something nobody asked for? */
 export async function runScope(st: State) {
@@ -13,7 +15,7 @@ export async function runScope(st: State) {
   if (db.cacheGet(scopeKey(st))) return void (st.scopeStatus = 'done')
   const ov = db.cacheGet<Overview>(`overview:${st.key}`)
   let room = 80_000
-  const files = st.files.filter((f) => !f.generated && st.ask.files.has(f.path)).map((f) => {
+  const files = reading(st).files.filter((f) => st.ask.files.has(f.path)).map((f) => {
     const diff = (st.diffs.get(f.path) ?? '').slice(0, 6000)
     const fits = diff.length <= room && (room -= diff.length, true)
     return { path: f.path, status: f.status, by: st.ask.files.get(f.path)!.prompts,
@@ -44,15 +46,27 @@ export async function runPasses(st: State) {
 
 async function runOverview(st: State) {
   if (db.cacheGet(`overview:${st.key}`)) return
+  const call = { priority: 'background', tier: 'fast', cwd: st.ref.repo } as const
   try {
-    const { data } = await runAgent<Overview>({
-      priority: 'background',
-      tier: 'fast',
-      cwd: st.ref.repo,
-      prompt: prompts.overviewPrompt({ intent: intent(st), files: st.files, diff: fullDiff(st).slice(0, MAX_DIFF) }),
-      schema: OVERVIEW_SCHEMA,
-    })
-    saveOverview(st, data)
+    if (needsGroups(st)) {
+      const { data } = await runAgent<GroupsAnswer>({
+        ...call, schema: GROUPS_SCHEMA, prompt: prompts.groupsPrompt({ groups: groupsOf(st).map(describeGroup).join('\n\n') }),
+      })
+      saveGroups(st, data)
+    }
+    const { files, large } = reading(st)
+    const leftOut = leftOutLines(st)
+    if (large) {
+      const { data } = await runAgent<Overview>({
+        ...call, schema: OUTLINE_SCHEMA, prompt: prompts.outlinePrompt({ intent: intent(st), outlines: outlined(st).text, leftOut }),
+      })
+      saveOverview(st, data)
+    } else {
+      const { data } = await runAgent<Overview>({
+        ...call, schema: OVERVIEW_SCHEMA, prompt: prompts.overviewPrompt({ intent: intent(st), files, diff: fullDiff(st), leftOut }),
+      })
+      saveOverview(st, data)
+    }
     st.aiStatus = 'done'
   } catch (e) {
     st.aiStatus = 'error'
@@ -69,6 +83,7 @@ export async function runNotes(st: State) {
     st.notesError = st.aiError
     return
   }
+  if (reading(st).large) return runCloseRead(st)
   let room = MAX_DIFF
   const diffs = getReview(st.key, st).files
     .filter((f) => f.class === 'important' && f.blockCount > 0 && !f.notes)
@@ -83,6 +98,28 @@ export async function runNotes(st: State) {
       })
       saveNotes(st, data, diffs.map((d) => d.path))
     }
+    db.cacheSet(notedKey(st.key), true)
+    st.notesStatus = 'done'
+    st.notesError = undefined
+  } catch (e) {
+    st.notesStatus = 'error'
+    st.notesError = (e as Error).message
+    console.error('[notes]', e)
+  }
+}
+
+/** Large change: read the important files in full, up to a limit, and explain them. */
+async function runCloseRead(st: State) {
+  const important = new Set(getReview(st.key, st).files.filter((f) => f.class === 'important').map((f) => f.path))
+  const files = closeReads(st, (p) => important.has(p))
+  try {
+    if (files.length) {
+      const { data } = await runAgent<CloseAnswer>({
+        priority: 'background', tier: 'fast', cwd: st.ref.repo, schema: CLOSE_SCHEMA, prompt: prompts.closePrompt({ intent: intent(st), files }),
+      })
+      saveClose(st, data, files.map((f) => f.path))
+    }
+    saveFull(st, files.map((f) => f.path))
     db.cacheSet(notedKey(st.key), true)
     st.notesStatus = 'done'
     st.notesError = undefined
